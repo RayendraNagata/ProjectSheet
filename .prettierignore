@@ -1,0 +1,9 @@
+.next
+node_modules
+data
+drizzle
+package-lock.json
+next-env.d.ts
+out
+build
+coverage
