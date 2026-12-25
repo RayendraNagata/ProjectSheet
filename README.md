@@ -66,7 +66,7 @@ See [docs/PRD.md](./docs/PRD.md#32-explicit-non-goals-must-not-be-built) for the
 ## Quick Start
 
 ```bash
-git clone <repository-url>
+git clone [<repository-url>](https://github.com/RayendraNagata/ProjectSheet)
 cd ProjectSheet
 npm install && npm run dev
 ```
