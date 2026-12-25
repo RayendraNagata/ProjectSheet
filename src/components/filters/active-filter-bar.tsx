@@ -19,6 +19,7 @@ export interface ActiveFilterBarProps {
   onRemoveCondition: (index: number) => void;
   onClearSort: () => void;
   onClearAll: () => void;
+  onOpenFilterBuilder?: () => void;
 }
 
 export function ActiveFilterBar({
@@ -31,6 +32,7 @@ export function ActiveFilterBar({
   onRemoveCondition,
   onClearSort,
   onClearAll,
+  onOpenFilterBuilder,
 }: ActiveFilterBarProps) {
   const summary = summarizeActiveFilter(effectiveFilter, columns);
   if (!summary.isHierarchyLocked && activeSavedFilter === null) {
@@ -94,9 +96,20 @@ export function ActiveFilterBar({
         ))}
 
         {hiddenConditionCount > 0 ? (
-          <span className="bg-muted text-muted-foreground rounded-full px-2 py-0.5 font-medium">
-            +{hiddenConditionCount} more
-          </span>
+          onOpenFilterBuilder ? (
+            <button
+              type="button"
+              onClick={onOpenFilterBuilder}
+              aria-label={`Show ${hiddenConditionCount} more active filter ${hiddenConditionCount === 1 ? 'condition' : 'conditions'}`}
+              className="bg-muted text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:ring-ring cursor-pointer rounded-full px-2 py-0.5 font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none"
+            >
+              +{hiddenConditionCount} more
+            </button>
+          ) : (
+            <span className="bg-muted text-muted-foreground rounded-full px-2 py-0.5 font-medium">
+              +{hiddenConditionCount} more
+            </span>
+          )
         ) : null}
 
         {summary.sortSummaries.length > 0 ? (

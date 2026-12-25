@@ -1,6 +1,6 @@
 'use client';
 
-import { Columns3, GanttChart, Settings2, Table2, X } from 'lucide-react';
+import { Columns3, GanttChart, Plus, Settings2, Table2, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { MAPPING_SLOT_LABELS, type FeatureAvailability } from '@/lib/sheet/column-mapping';
@@ -92,10 +92,16 @@ export function ViewSwitcher({
 
 export function ViewGatingEmptyState({
   gating,
+  scaffoldLabel,
+  hasEligibleExistingColumns = false,
+  onScaffoldColumns,
   onOpenMapping,
   onSwitchToGrid,
 }: {
   gating: Extract<ViewGatingState, { gated: true }>;
+  scaffoldLabel?: string;
+  hasEligibleExistingColumns?: boolean;
+  onScaffoldColumns?: () => void;
   onOpenMapping: () => void;
   onSwitchToGrid: () => void;
 }) {
@@ -103,6 +109,8 @@ export function ViewGatingEmptyState({
   const Icon = isGantt ? GanttChart : Columns3;
   const viewName = isGantt ? 'Gantt' : 'Kanban';
   const missingLabels = gating.missingSlots.map((slot) => MAPPING_SLOT_LABELS[slot]);
+  const canScaffold = onScaffoldColumns !== undefined && scaffoldLabel !== undefined;
+  const scaffoldFirst = canScaffold && !hasEligibleExistingColumns;
 
   return (
     <div className="flex min-h-0 flex-1 items-center justify-center p-6">
@@ -132,10 +140,31 @@ export function ViewGatingEmptyState({
           )}
         </p>
         <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
-          <Button type="button" onClick={onOpenMapping}>
-            <Settings2 className="size-4" aria-hidden="true" />
-            <span>Map columns to enable</span>
-          </Button>
+          {scaffoldFirst ? (
+            <>
+              <Button type="button" onClick={onScaffoldColumns}>
+                <Plus className="size-4" aria-hidden="true" />
+                <span>{scaffoldLabel}</span>
+              </Button>
+              <Button type="button" variant="outline" onClick={onOpenMapping}>
+                <Settings2 className="size-4" aria-hidden="true" />
+                <span>Map existing columns</span>
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button type="button" onClick={onOpenMapping}>
+                <Settings2 className="size-4" aria-hidden="true" />
+                <span>Map columns to enable</span>
+              </Button>
+              {canScaffold ? (
+                <Button type="button" variant="outline" onClick={onScaffoldColumns}>
+                  <Plus className="size-4" aria-hidden="true" />
+                  <span>{scaffoldLabel}</span>
+                </Button>
+              ) : null}
+            </>
+          )}
           <Button type="button" variant="outline" onClick={onSwitchToGrid}>
             <Table2 className="size-4" aria-hidden="true" />
             <span>Switch to Grid</span>

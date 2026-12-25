@@ -1,6 +1,15 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useRouter } from 'next/navigation';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  useTransition,
+} from 'react';
 import { toast } from 'sonner';
 import { ActiveFilterBar } from '@/components/filters/active-filter-bar';
 import { FilterBuilder } from '@/components/filters/filter-builder';
@@ -49,6 +58,7 @@ import {
   listConditionalRulesApi,
   updateConditionalRuleApi,
   updateSavedFilterApi,
+  updateSheetApi,
 } from '@/lib/api/client';
 import { computeRowAlertsByRowId, hasAlertEndDateMapping } from '@/lib/sheet/alerts';
 import { getFeatureAvailability } from '@/lib/sheet/column-mapping';
@@ -141,9 +151,13 @@ import type {
   SheetBundle,
 } from '@/lib/sheet/types';
 import { getVisibleRows, isFilterActive, isHierarchyMutationLocked } from '@/lib/sheet/visible-rows';
+import { buildScaffoldViewColumnsOps, getViewScaffoldPlan } from '@/lib/sheet/view-scaffold';
 import { useSheetStore } from '@/store/sheet-store';
 import { useUiStore } from '@/store/ui-store';
+import { canUndoCommand, useUndoStore } from '@/store/undo-stack';
 import { BulkActionBar } from './bulk-action-bar';
+import { formatModShortcut, useIsMacPlatform } from './keyboard-shortcuts';
+import { KeyboardShortcutsDialog } from './keyboard-shortcuts-dialog';
 import { SheetSettingsDialog } from './sheet-settings-dialog';
 import { SheetSplitBody } from './sheet-split-body';
 import { SheetToolbar } from './sheet-toolbar';
@@ -161,6 +175,9 @@ export function SheetView({ bundle }: { bundle: SheetBundle }) {
 }
 
 function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
+  const router = useRouter();
+  const isMac = useIsMacPlatform();
+  const [isReloadingSheet, startReloadTransition] = useTransition();
   const storeDoc = useSheetStore((s) => s.doc);
   const storeResult = useSheetStore((s) => s.result);
   const hasPending = useSheetStore(
@@ -193,6 +210,8 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
   const [numberFormatColumnId, setNumberFormatColumnId] = useState<Id | null>(null);
   const [selectOptionsColumnId, setSelectOptionsColumnId] = useState<Id | null>(null);
   const [rulesDialogOpen, setRulesDialogOpen] = useState(false);
+  const [shortcutsDialogOpen, setShortcutsDialogOpen] = useState(false);
+  const [filterBuilderOpen, setFilterBuilderOpen] = useState(false);
   const [settingsDialog, setSettingsDialog] = useState<{
     open: boolean;
     tab: SheetSettingsTab;
@@ -226,9 +245,18 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
     input.select();
   }, []);
 
+  const handleOpenShortcuts = useCallback(() => {
+    setShortcutsDialogOpen(true);
+  }, []);
+
+  const handleOpenFilterBuilder = useCallback(() => {
+    setFilterBuilderOpen(true);
+  }, []);
+
   useBeforeUnloadGuard(hasPending);
   useSheetShortcuts(bundle.sheet.id, {
     onFocusSearch: handleFocusSearch,
+    onOpenShortcuts: handleOpenShortcuts,
     containerRef: sheetContainerRef,
     searchInputRef,
   });
@@ -272,6 +300,12 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
     viewConfig: activeViewConfig,
     sheet: activeSheet,
   } = activeDoc;
+
+  useEffect(() => {
+    if (typeof document !== 'undefined' && activeSheet.name) {
+      document.title = `${activeSheet.name} — ProjectSheet`;
+    }
+  }, [activeSheet.name]);
 
   const hasEndDateMapping = useMemo(
     () => hasAlertEndDateMapping({ columns: activeColumns, viewConfig: activeViewConfig }),
@@ -529,6 +563,30 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
     useUiStore.getState().setAdHocFilter({ ...current, sort: [] });
   }, [getLatestEffectiveFilter]);
 
+  const handleReloadSheet = useCallback(() => {
+    startReloadTransition(() => {
+      router.refresh();
+    });
+  }, [router]);
+
+  const handleRenameSheet = useCallback(
+    async (nextName: string): Promise<boolean> => {
+      try {
+        const updated = await updateSheetApi(bundle.sheet.id, { name: nextName });
+        useSheetStore.getState().updateSheetName(bundle.sheet.id, updated.name);
+        if (typeof document !== 'undefined') {
+          document.title = `${updated.name} — ProjectSheet`;
+        }
+        router.refresh();
+        return true;
+      } catch (err) {
+        toast.error(isApiClientError(err) ? err.message : 'Failed to rename sheet.');
+        return false;
+      }
+    },
+    [bundle.sheet.id, router],
+  );
+
   const handleClearAllFilters = useCallback(() => {
     setHasInvalidFilterCondition(false);
     useUiStore.getState().clearAdHocFilter();
@@ -538,7 +596,7 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
     }
     const ops = buildSetActiveSavedFilterOps(doc, null);
     if (ops.length > 0) {
-      dispatch({ ops, label: 'Clear saved view', recordUndo: false });
+      dispatch({ ops, label: 'Clear saved filter', recordUndo: false });
     }
   }, [bundle.sheet.id]);
 
@@ -574,7 +632,7 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
       }
       const ops = buildSetActiveSavedFilterOps(doc, filterId);
       if (ops.length > 0) {
-        dispatch({ ops, label: 'Switch saved view', recordUndo: false });
+        dispatch({ ops, label: 'Switch saved filter', recordUndo: false });
       }
     },
     [bundle.sheet.id],
@@ -609,13 +667,13 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
         if (latestDoc && latestDoc.sheet.id === bundle.sheet.id) {
           const ops = buildSetActiveSavedFilterOps(latestDoc, created.id);
           if (ops.length > 0) {
-            dispatch({ ops, label: 'Activate saved view', recordUndo: false });
+            dispatch({ ops, label: 'Activate saved filter', recordUndo: false });
           }
         }
-        toast.success(`Saved view "${created.name}".`);
+        toast.success(`Saved filter "${created.name}".`);
         return true;
       } catch (err) {
-        toast.error(isApiClientError(err) ? err.message : 'Failed to save view.');
+        toast.error(isApiClientError(err) ? err.message : 'Failed to save filter.');
         return false;
       }
     },
@@ -641,10 +699,10 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
         upsertSavedFilter(updated);
         setHasInvalidFilterCondition(false);
         useUiStore.getState().clearAdHocFilter();
-        toast.success(`Updated view "${updated.name}".`);
+        toast.success(`Updated filter "${updated.name}".`);
         return true;
       } catch (err) {
-        toast.error(isApiClientError(err) ? err.message : 'Failed to update saved view.');
+        toast.error(isApiClientError(err) ? err.message : 'Failed to update saved filter.');
         return false;
       }
     },
@@ -656,10 +714,10 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
       try {
         const updated = await updateSavedFilterApi(bundle.sheet.id, filterId, { name });
         useSheetStore.getState().upsertSavedFilter(updated);
-        toast.success(`Renamed view to "${updated.name}".`);
+        toast.success(`Renamed filter to "${updated.name}".`);
         return true;
       } catch (err) {
-        toast.error(isApiClientError(err) ? err.message : 'Failed to rename saved view.');
+        toast.error(isApiClientError(err) ? err.message : 'Failed to rename saved filter.');
         return false;
       }
     },
@@ -677,10 +735,10 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
           setHasInvalidFilterCondition(false);
           useUiStore.getState().clearAdHocFilter();
         }
-        toast.success('Deleted saved view.');
+        toast.success('Deleted saved filter.');
         return true;
       } catch (err) {
-        toast.error(isApiClientError(err) ? err.message : 'Failed to delete saved view.');
+        toast.error(isApiClientError(err) ? err.message : 'Failed to delete saved filter.');
         return false;
       }
     },
@@ -794,10 +852,22 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
           useUiStore.getState().openDrawer(plan.newRowId);
         } else {
           pendingScrollRowIdRef.current = plan.newRowId;
-          useUiStore.getState().setActiveCell({
-            rowId: plan.newRowId,
-            columnId: doc.viewConfig.primaryColId,
-          });
+          const activeFilter = resolveEffectiveFilter(
+            doc,
+            useUiStore.getState().adHocFilter,
+            useUiStore.getState().hasAdHocFilterOverride,
+          );
+          if (placement === 'end' && !isFilterActive(activeFilter)) {
+            useUiStore.getState().startEditing(plan.newRowId, doc.viewConfig.primaryColId);
+          } else {
+            useUiStore.getState().setActiveCell({
+              rowId: plan.newRowId,
+              columnId: doc.viewConfig.primaryColId,
+            });
+            if (placement === 'end') {
+              toast.info('Row added (hidden by active filter).');
+            }
+          }
         }
       }
     },
@@ -819,6 +889,35 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
   const handleAddRow = useCallback(() => {
     handleInsertRow(null, 'end');
   }, [handleInsertRow]);
+
+  const handleAddKanbanCard = useCallback(
+    (laneOptionId: Id | null) => {
+      const { doc, dispatch } = useSheetStore.getState();
+      if (!doc || doc.sheet.id !== bundle.sheet.id) {
+        return;
+      }
+      const groupByColId = doc.viewConfig.kanbanGroupByColId;
+      // Sparse RowCells: omit the key for the "No value" lane instead of storing null.
+      const initialCells =
+        groupByColId !== null && laneOptionId !== null
+          ? { [groupByColId]: laneOptionId }
+          : undefined;
+      const plan = buildInsertRowOps(doc, {
+        referenceRowId: null,
+        placement: 'end',
+        ...(initialCells !== undefined ? { initialCells } : {}),
+      });
+      if (!plan) {
+        return;
+      }
+      useUiStore.getState().stopEditing();
+      const res = dispatch({ ops: plan.ops, label: 'Add card' });
+      if (res.ok) {
+        useUiStore.getState().openDrawer(plan.newRowId);
+      }
+    },
+    [bundle.sheet.id],
+  );
 
   const handleDuplicateRow = useCallback(
     (rowId: Id) => {
@@ -910,6 +1009,26 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
       if (nextActiveCell !== prevActive) {
         uiState.setActiveCell(nextActiveCell);
       }
+
+      const deletedCount = deletedSet.size;
+      const deletedCommandId = res.commandId;
+      toast(deletedCount === 1 ? 'Deleted 1 row' : `Deleted ${deletedCount} rows`, {
+        action: deletedCommandId
+          ? {
+              label: 'Undo',
+              onClick: () => {
+                if (useSheetStore.getState().confirmed?.sheet.id !== bundle.sheet.id) {
+                  return;
+                }
+                if (!canUndoCommand(useUndoStore.getState().past, deletedCommandId)) {
+                  return;
+                }
+                useUiStore.getState().stopEditing();
+                useUndoStore.getState().undo();
+              },
+            }
+          : undefined,
+      });
     },
     [bundle.sheet.id, visibleRows],
   );
@@ -1262,8 +1381,18 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
     [handleOpenInsertColumn],
   );
 
+  const handleAddColumnAtEnd = useCallback(() => {
+    useUiStore.getState().stopEditing();
+    setAddColumnTarget({ referenceColId: null, placement: 'end' });
+  }, []);
+
   const handleConfirmAddColumn = useCallback(
-    (name: string, type: ColumnType, target: AddColumnTarget): boolean => {
+    (
+      name: string,
+      type: ColumnType,
+      target: AddColumnTarget,
+      config?: ColumnConfig,
+    ): boolean => {
       const { doc, dispatch } = useSheetStore.getState();
       if (!doc || doc.sheet.id !== bundle.sheet.id) return false;
       const outcome = buildInsertColumnOps(doc, {
@@ -1271,6 +1400,7 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
         type,
         referenceColId: target.referenceColId,
         placement: target.placement,
+        ...(config !== undefined ? { config } : {}),
       });
       if (!outcome.ok) {
         toast.error(outcome.error.message);
@@ -1525,6 +1655,29 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
     handleOpenSettings('mapping');
   }, [handleOpenSettings]);
 
+  const viewScaffoldPlan = useMemo(
+    () =>
+      responsiveView.effectiveGating.gated
+        ? getViewScaffoldPlan(activeDoc, responsiveView.effectiveGating.activeView)
+        : null,
+    [activeDoc, responsiveView.effectiveGating],
+  );
+
+  const handleScaffoldViewColumns = useCallback(() => {
+    const { doc, dispatch } = useSheetStore.getState();
+    if (!doc || doc.sheet.id !== bundle.sheet.id) return;
+    const gating = getViewGatingState(doc);
+    if (!gating.gated) return;
+    const outcome = buildScaffoldViewColumnsOps(doc, gating.activeView);
+    if (!outcome.ok) {
+      toast.error(outcome.error.message);
+      return;
+    }
+    if (outcome.value.ops.length === 0) return;
+    useUiStore.getState().stopEditing();
+    dispatch({ ops: outcome.value.ops, label: outcome.value.label });
+  }, [bundle.sheet.id]);
+
   const handleSwitchView = useCallback(
     (nextView: ActiveView) => {
       setDismissedGanttBannerSheetId(null);
@@ -1587,13 +1740,13 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
           const moved = countRescheduledLeafRows(beforeDoc, afterDoc);
           if (moved > 0) {
             toast.info(
-              `Auto-Schedule enabled — rescheduled ${moved} ${moved === 1 ? 'task' : 'tasks'}. Press Ctrl+Z to undo.`,
+              `Auto-Schedule enabled — rescheduled ${moved} ${moved === 1 ? 'task' : 'tasks'}. Press ${formatModShortcut('Z', isMac)} to undo.`,
             );
           }
         }
       }
     },
-    [bundle.sheet.id],
+    [bundle.sheet.id, isMac],
   );
 
   const handleToggleCriticalPath = useCallback(
@@ -1778,6 +1931,13 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
   return (
     <div ref={sheetContainerRef} className="flex min-h-0 flex-1 flex-col">
       <SheetToolbar
+        sheetId={activeDoc.sheet.id}
+        sheetName={activeDoc.sheet.name}
+        hasPendingOps={hasPending}
+        isReloading={isReloadingSheet}
+        onReloadSheet={handleReloadSheet}
+        onRenameSheet={handleRenameSheet}
+        onOpenShortcuts={handleOpenShortcuts}
         fallbackSheet={bundle.sheet}
         fallbackViewConfig={bundle.viewConfig}
         availability={availability}
@@ -1837,6 +1997,8 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
               filter={effectiveFilter}
               today={today}
               disabled={!isStoreSynced}
+              open={filterBuilderOpen}
+              onOpenChange={setFilterBuilderOpen}
               onChangeFilter={handleFilterChange}
               onClearAll={handleClearAllFilters}
               onInvalidStateChange={setHasInvalidFilterCondition}
@@ -1872,6 +2034,11 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
       {responsiveView.effectiveGating.gated ? (
         <ViewGatingEmptyState
           gating={responsiveView.effectiveGating}
+          scaffoldLabel={viewScaffoldPlan?.needed ? viewScaffoldPlan.ctaLabel : undefined}
+          hasEligibleExistingColumns={
+            viewScaffoldPlan?.needed ? viewScaffoldPlan.hasEligibleExistingColumns : false
+          }
+          onScaffoldColumns={handleScaffoldViewColumns}
           onOpenMapping={handleOpenMappingTab}
           onSwitchToGrid={handleSwitchToGrid}
         />
@@ -1887,6 +2054,7 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
             onRemoveCondition={handleRemoveFilterCondition}
             onClearSort={handleClearSortOnly}
             onClearAll={handleClearAllFilters}
+            onOpenFilterBuilder={handleOpenFilterBuilder}
           />
           <KanbanView
             doc={activeDoc}
@@ -1896,6 +2064,7 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
             onMoveCard={handleMoveKanbanCard}
             onOpenRowDetails={handleOpenRowDetails}
             onAddRow={handleAddRow}
+            onAddCard={handleAddKanbanCard}
             onShowParentRows={handleShowKanbanParentRows}
             onClearFilters={handleClearAllFilters}
           />
@@ -1919,6 +2088,7 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
             onRemoveCondition={handleRemoveFilterCondition}
             onClearSort={handleClearSortOnly}
             onClearAll={handleClearAllFilters}
+            onOpenFilterBuilder={handleOpenFilterBuilder}
           />
 
           <BulkActionBar
@@ -1978,6 +2148,7 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
             onEditSelectOptions={handleOpenSelectOptions}
             onHideColumn={handleHideColumn}
             onDeleteColumn={handleOpenDeleteColumn}
+            onAddColumn={handleAddColumnAtEnd}
             onOpenRowDetails={handleOpenRowDetails}
             onSelectGanttRow={handleSelectGanttRow}
             onCommitGanttSchedule={handleCommitGanttSchedule}
@@ -2071,6 +2242,11 @@ function SheetViewInner({ bundle }: { bundle: SheetBundle }) {
           if (!open) setSelectOptionsColumnId(null);
         }}
         onConfirm={handleConfirmSelectOptions}
+      />
+
+      <KeyboardShortcutsDialog
+        open={shortcutsDialogOpen}
+        onOpenChange={setShortcutsDialogOpen}
       />
 
       <RowDetailDrawer

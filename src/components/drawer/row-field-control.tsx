@@ -7,7 +7,7 @@ import {
   ExternalLink,
   Lock,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import {
   buildUtcMonthGrid,
   commitCellEdit,
@@ -55,7 +55,13 @@ interface RowFieldControlProps {
   dispatch: SheetStoreState['dispatch'];
 }
 
-function TextInputControl({ doc, row, column, dispatch }: Omit<RowFieldControlProps, 'isReadOnly'>) {
+function TextInputControl({
+  doc,
+  row,
+  column,
+  dispatch,
+  inputId,
+}: Omit<RowFieldControlProps, 'isReadOnly'> & { inputId?: string }) {
   const value = row.cells[column.id];
   const formatted = formatInitialEditValue(value, column);
   const [prevFormatted, setPrevFormatted] = useState(formatted);
@@ -106,6 +112,7 @@ function TextInputControl({ doc, row, column, dispatch }: Omit<RowFieldControlPr
     <div className="space-y-1">
       <div className="flex items-center gap-1.5">
         <Input
+          id={inputId}
           type={column.type === 'URL' ? 'url' : 'text'}
           inputMode={
             column.type === 'NUMBER'
@@ -163,7 +170,13 @@ function TextInputControl({ doc, row, column, dispatch }: Omit<RowFieldControlPr
   );
 }
 
-function DateFieldControl({ doc, row, column, dispatch }: Omit<RowFieldControlProps, 'isReadOnly'>) {
+function DateFieldControl({
+  doc,
+  row,
+  column,
+  dispatch,
+  inputId,
+}: Omit<RowFieldControlProps, 'isReadOnly'> & { inputId?: string }) {
   const value = row.cells[column.id];
   const initialDate = typeof value === 'string' ? value : '';
   const [open, setOpen] = useState(false);
@@ -188,7 +201,7 @@ function DateFieldControl({ doc, row, column, dispatch }: Omit<RowFieldControlPr
   return (
     <div className="flex items-start gap-1.5">
       <div className="min-w-0 flex-1">
-        <TextInputControl doc={doc} row={row} column={column} dispatch={dispatch} />
+        <TextInputControl doc={doc} row={row} column={column} dispatch={dispatch} inputId={inputId} />
       </div>
       <Popover
         modal={false}
@@ -260,11 +273,23 @@ function DateFieldControl({ doc, row, column, dispatch }: Omit<RowFieldControlPr
             ))}
           </div>
           <div className="mt-2 flex items-center justify-between border-t pt-1.5">
-            <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => commitDate(getLocalTodayIsoDate())}>
-              Today
-            </Button>
-            <Button type="button" variant="ghost" size="sm" className="h-6 px-2 text-xs" onClick={() => commitDate(undefined)}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground h-6 px-2 text-xs"
+              onClick={() => commitDate(undefined)}
+            >
               Clear
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="text-primary h-6 px-2 text-xs font-medium"
+              onClick={() => commitDate(getLocalTodayIsoDate())}
+            >
+              Today
             </Button>
           </div>
         </PopoverContent>
@@ -278,11 +303,13 @@ function MultiSelectFieldControl({
   row,
   column,
   dispatch,
+  inputId,
 }: {
   doc: SheetDocument;
   row: Row;
   column: Extract<Column, { type: 'MULTI_SELECT' }>;
   dispatch: SheetStoreState['dispatch'];
+  inputId?: string;
 }) {
   const value = row.cells[column.id];
   const selectedIds = Array.isArray(value) ? value : [];
@@ -315,6 +342,7 @@ function MultiSelectFieldControl({
     <Popover modal={false}>
       <PopoverTrigger asChild>
         <button
+          id={inputId}
           type="button"
           className="border-input bg-background hover:bg-accent/40 focus-visible:ring-ring flex min-h-8 w-full flex-wrap items-center gap-1 rounded-md border px-2 py-1 text-left text-xs outline-none focus-visible:ring-2"
         >
@@ -366,6 +394,7 @@ function MultiSelectFieldControl({
 }
 
 export function RowFieldControl({ doc, row, column, isReadOnly, dispatch }: RowFieldControlProps) {
+  const fieldId = useId();
   const value = row.cells[column.id];
 
   const renderControl = () => {
@@ -385,8 +414,9 @@ export function RowFieldControl({ doc, row, column, isReadOnly, dispatch }: RowF
     switch (column.type) {
       case 'CHECKBOX':
         return (
-          <label className="flex min-h-8 cursor-pointer items-center gap-2 text-sm">
+          <div className="flex min-h-8 items-center gap-2 text-sm">
             <Checkbox
+              id={fieldId}
               checked={value === true}
               onCheckedChange={(checked) => {
                 commitCellEdit({
@@ -403,11 +433,19 @@ export function RowFieldControl({ doc, row, column, isReadOnly, dispatch }: RowF
             <span className="text-muted-foreground text-xs">
               {value === true ? 'Checked' : 'Unchecked'}
             </span>
-          </label>
+          </div>
         );
 
       case 'DATE':
-        return <DateFieldControl doc={doc} row={row} column={column} dispatch={dispatch} />;
+        return (
+          <DateFieldControl
+            doc={doc}
+            row={row}
+            column={column}
+            dispatch={dispatch}
+            inputId={fieldId}
+          />
+        );
 
       case 'SINGLE_SELECT': {
         const currentId = typeof value === 'string' ? value : CLEAR_SELECT_VALUE;
@@ -426,7 +464,7 @@ export function RowFieldControl({ doc, row, column, isReadOnly, dispatch }: RowF
               });
             }}
           >
-            <SelectTrigger className="h-8 w-full text-sm">
+            <SelectTrigger id={fieldId} className="h-8 w-full text-sm">
               <SelectValue placeholder="None" />
             </SelectTrigger>
             <SelectContent onWheel={(e) => e.stopPropagation()}>
@@ -451,7 +489,13 @@ export function RowFieldControl({ doc, row, column, isReadOnly, dispatch }: RowF
 
       case 'MULTI_SELECT':
         return (
-          <MultiSelectFieldControl doc={doc} row={row} column={column} dispatch={dispatch} />
+          <MultiSelectFieldControl
+            doc={doc}
+            row={row}
+            column={column}
+            dispatch={dispatch}
+            inputId={fieldId}
+          />
         );
 
       case 'TEXT':
@@ -459,7 +503,15 @@ export function RowFieldControl({ doc, row, column, isReadOnly, dispatch }: RowF
       case 'URL':
       case 'DURATION':
       case 'PROGRESS':
-        return <TextInputControl doc={doc} row={row} column={column} dispatch={dispatch} />;
+        return (
+          <TextInputControl
+            doc={doc}
+            row={row}
+            column={column}
+            dispatch={dispatch}
+            inputId={fieldId}
+          />
+        );
 
       case 'PREDECESSOR':
         return null;
@@ -474,7 +526,13 @@ export function RowFieldControl({ doc, row, column, isReadOnly, dispatch }: RowF
   return (
     <div className="space-y-1">
       <div className="flex items-center gap-1.5">
-        <span className="text-muted-foreground text-xs font-medium">{column.name}</span>
+        {!isReadOnly && column.type !== 'PREDECESSOR' ? (
+          <label htmlFor={fieldId} className="text-muted-foreground text-xs font-medium">
+            {column.name}
+          </label>
+        ) : (
+          <span className="text-muted-foreground text-xs font-medium">{column.name}</span>
+        )}
         {column.hidden ? (
           <span className="bg-muted text-muted-foreground rounded px-1.5 py-0.5 text-[10px] leading-none font-medium">
             Hidden

@@ -18,9 +18,10 @@ import {
   useSortable,
 } from '@dnd-kit/sortable';
 import type { Header, Table } from '@tanstack/react-table';
-import { ArrowDown, ArrowUp } from 'lucide-react';
+import { ArrowDown, ArrowUp, Plus } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
   clampColumnWidth,
   MAX_COLUMN_WIDTH,
@@ -31,7 +32,7 @@ import { getColumnSortState } from '@/lib/sheet/filter-ops';
 import type { Column, Id } from '@/lib/sheet/types';
 import type { VisibleRow } from '@/lib/sheet/visible-rows';
 import { cn } from '@/lib/utils';
-import { GUTTER_WIDTH, HEADER_HEIGHT } from '../sheet/layout-constants';
+import { ADD_COLUMN_WIDTH, GUTTER_WIDTH, HEADER_HEIGHT } from '../sheet/layout-constants';
 import { ColumnMenu } from './column-menu';
 
 export interface GridColumnMeta {
@@ -48,6 +49,7 @@ interface ColumnHeaderCellActions {
   onSetColumnSort: (columnId: Id, direction: 'ASC' | 'DESC' | null) => void;
   onStartResizeColumn: (columnId: Id, startWidth: number, startClientX: number) => void;
   onKeyboardResizeColumn: (columnId: Id, width: number) => void;
+  onAutoFitColumn: (columnId: Id) => void;
   onInsertColumnLeft: (columnId: Id) => void;
   onInsertColumnRight: (columnId: Id) => void;
   onRenameColumn: (columnId: Id) => void;
@@ -89,11 +91,13 @@ function ResizeHandle({
   isResizingThis,
   onStartResize,
   onKeyboardResize,
+  onAutoFit,
 }: {
   column: Column;
   isResizingThis: boolean;
   onStartResize: (columnId: Id, startWidth: number, startClientX: number) => void;
   onKeyboardResize: (columnId: Id, width: number) => void;
+  onAutoFit: (columnId: Id) => void;
 }) {
   return (
     <div
@@ -103,13 +107,22 @@ function ResizeHandle({
       aria-valuemin={MIN_COLUMN_WIDTH}
       aria-valuemax={MAX_COLUMN_WIDTH}
       aria-valuenow={column.width}
+      title="Drag to resize · Double-click to auto-fit"
       tabIndex={0}
       onPointerDown={(event) => {
         event.preventDefault();
         event.stopPropagation();
+        if (event.detail >= 2) {
+          return;
+        }
         onStartResize(column.id, column.width, event.clientX);
       }}
       onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        onAutoFit(column.id);
+      }}
       onKeyDown={(event) => {
         if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') {
           return;
@@ -120,11 +133,18 @@ function ResizeHandle({
         const delta = event.key === 'ArrowRight' ? step : -step;
         onKeyboardResize(column.id, clampColumnWidth(column.width + delta));
       }}
-      className={cn(
-        'hover:bg-primary/60 focus-visible:bg-primary absolute top-0 right-0 z-20 h-full w-1.5 cursor-col-resize touch-none transition-colors focus-visible:outline-none',
-        isResizingThis && 'bg-primary',
-      )}
-    />
+      className="group/resize absolute top-0 right-0 z-20 flex h-full w-2 cursor-col-resize touch-none items-stretch justify-end focus-visible:outline-none"
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          'block h-full w-0.5 transition-colors',
+          isResizingThis
+            ? 'bg-primary'
+            : 'group-hover/resize:bg-primary/70 group-focus-visible/resize:bg-primary bg-transparent',
+        )}
+      />
+    </div>
   );
 }
 
@@ -226,6 +246,7 @@ function SortableColumnHeader({
         isResizingThis={actions.resizingColumnId === column.id}
         onStartResize={actions.onStartResizeColumn}
         onKeyboardResize={actions.onKeyboardResizeColumn}
+        onAutoFit={actions.onAutoFitColumn}
       />
     </div>
   );
@@ -248,6 +269,7 @@ interface GridHeaderProps {
   onToggleSelectAll: () => void;
   onStartResizeColumn: (columnId: Id, startWidth: number, startClientX: number) => void;
   onKeyboardResizeColumn: (columnId: Id, width: number) => void;
+  onAutoFitColumn: (columnId: Id) => void;
   onReorderColumn: (activeColId: Id, overColId: Id) => void;
   onInsertColumnLeft: (columnId: Id) => void;
   onInsertColumnRight: (columnId: Id) => void;
@@ -257,6 +279,7 @@ interface GridHeaderProps {
   onEditSelectOptions: (columnId: Id) => void;
   onHideColumn: (columnId: Id) => void;
   onDeleteColumn: (columnId: Id) => void;
+  onAddColumn: () => void;
 }
 
 function GridHeaderComponent({
@@ -276,6 +299,7 @@ function GridHeaderComponent({
   onToggleSelectAll,
   onStartResizeColumn,
   onKeyboardResizeColumn,
+  onAutoFitColumn,
   onReorderColumn,
   onInsertColumnLeft,
   onInsertColumnRight,
@@ -285,6 +309,7 @@ function GridHeaderComponent({
   onEditSelectOptions,
   onHideColumn,
   onDeleteColumn,
+  onAddColumn,
 }: GridHeaderProps) {
   const [activeDragColumnId, setActiveDragColumnId] = useState<Id | null>(null);
   const suppressSortClickRef = useRef(false);
@@ -346,6 +371,7 @@ function GridHeaderComponent({
     onSetColumnSort,
     onStartResizeColumn,
     onKeyboardResizeColumn,
+    onAutoFitColumn,
     onInsertColumnLeft,
     onInsertColumnRight,
     onRenameColumn,
@@ -510,6 +536,7 @@ function GridHeaderComponent({
                           isResizingThis={resizingColumnId === col.id}
                           onStartResize={onStartResizeColumn}
                           onKeyboardResize={onKeyboardResizeColumn}
+                          onAutoFit={onAutoFitColumn}
                         />
                       </div>
                     );
@@ -525,6 +552,27 @@ function GridHeaderComponent({
                   );
                 })}
               </SortableContext>
+
+              <div
+                role="columnheader"
+                aria-colindex={headerGroup.headers.length + 2}
+                className="border-border bg-muted flex shrink-0 items-center justify-center border-r"
+                style={{ width: ADD_COLUMN_WIDTH }}
+              >
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      aria-label="Add column"
+                      onClick={onAddColumn}
+                      className="text-muted-foreground hover:bg-background/80 hover:text-foreground focus-visible:ring-ring inline-flex size-7 items-center justify-center rounded transition-colors focus-visible:ring-2 focus-visible:outline-none"
+                    >
+                      <Plus className="size-4" aria-hidden="true" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>Add column</TooltipContent>
+                </Tooltip>
+              </div>
             </div>
           ))}
         </div>

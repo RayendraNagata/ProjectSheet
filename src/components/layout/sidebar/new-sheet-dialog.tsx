@@ -52,7 +52,8 @@ function NewSheetDialogBody({
   onClose: () => void;
 }) {
   const router = useRouter();
-  const [name, setName] = useState('');
+  const [name, setName] = useState('Untitled Sheet');
+  const [hasEditedName, setHasEditedName] = useState(false);
   const [folderId, setFolderId] = useState<Id | null>(defaultFolderId);
   const [templateId, setTemplateId] = useState<TemplateId>('blank');
   const [submitting, setSubmitting] = useState(false);
@@ -97,7 +98,13 @@ function NewSheetDialogBody({
           <Input
             id="new-sheet-name"
             value={name}
+            onFocus={(e) => {
+              if (!hasEditedName) {
+                e.currentTarget.select();
+              }
+            }}
             onChange={(e) => {
+              setHasEditedName(true);
               setName(e.target.value);
               if (error) setError(null);
             }}
@@ -143,7 +150,8 @@ function NewSheetDialogBody({
               const selected = templateId === tpl.id;
               const defaultView = tpl.viewState.activeView ?? 'GRID';
               const { label: viewLabel, Icon } = VIEW_META[defaultView];
-              const colCount = tpl.columns.length;
+              const previewCols = tpl.columns.slice(0, 4);
+              const extraColCount = Math.max(0, tpl.columns.length - previewCols.length);
               return (
                 <button
                   key={tpl.id}
@@ -153,7 +161,7 @@ function NewSheetDialogBody({
                   disabled={submitting}
                   onClick={() => setTemplateId(tpl.id)}
                   className={cn(
-                    'flex flex-col items-start gap-1 rounded-lg border p-2.5 text-left transition-colors outline-none',
+                    'flex flex-col items-start gap-1.5 rounded-lg border p-2.5 text-left transition-colors outline-none',
                     'focus-visible:border-ring focus-visible:ring-ring/50 focus-visible:ring-3',
                     selected
                       ? 'border-primary bg-accent/60'
@@ -170,9 +178,21 @@ function NewSheetDialogBody({
                   <p className="text-muted-foreground line-clamp-2 text-[11px] leading-snug">
                     {tpl.description}
                   </p>
-                  <span className="text-muted-foreground text-[11px]">
-                    {colCount} {colCount === 1 ? 'column' : 'columns'}
-                  </span>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1">
+                    {previewCols.map((col) => (
+                      <span
+                        key={col.key}
+                        className="bg-muted text-muted-foreground max-w-[100px] truncate rounded px-1.5 py-0.5 text-[10px] font-medium"
+                      >
+                        {col.name}
+                      </span>
+                    ))}
+                    {extraColCount > 0 ? (
+                      <span className="text-muted-foreground px-0.5 text-[10px] font-medium tabular-nums">
+                        +{extraColCount} more
+                      </span>
+                    ) : null}
+                  </div>
                 </button>
               );
             })}

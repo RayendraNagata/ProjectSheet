@@ -2,10 +2,12 @@ import {
   isValidIsoDate,
   toDayNum,
   type ComputedRow,
+  type EngineResult,
   type IsoDate,
   type ScheduleFields,
 } from '@/engine';
 import type { ColorToken, Column, Id, Row } from '@/lib/sheet/types';
+import type { VisibleRow } from '@/lib/sheet/visible-rows';
 import { DEFAULT_GANTT_COLOR_TOKEN, type GanttRowAlert } from '../sheet/color-tokens';
 import { ROW_HEIGHT } from '../sheet/layout-constants';
 import { dateToX, type TimelineRange } from './timeline';
@@ -372,4 +374,79 @@ export function buildGanttBarTooltip(params: {
   }
 
   return `${title}\n${parts.join(' · ')}`;
+}
+
+export function hasRowScheduleBar(
+  computed: ComputedRow | undefined,
+  scheduleOverride?: GanttScheduleOverride,
+): boolean {
+  if (!computed) {
+    return false;
+  }
+  const override = !computed.isParent ? scheduleOverride : undefined;
+  const validStart = toValidIsoDate(override ? override.start : computed.start);
+  const validEnd = toValidIsoDate(override ? override.end : computed.end);
+  const duration = override ? override.duration : computed.duration;
+
+  if (computed.isParent) {
+    return validStart !== null && validEnd !== null && toDayNum(validStart) <= toDayNum(validEnd);
+  }
+  if (duration === 0 && (validStart !== null || validEnd !== null)) {
+    return true;
+  }
+  return validStart !== null && validEnd !== null && toDayNum(validStart) <= toDayNum(validEnd);
+}
+
+export function countScheduledVisibleRows(
+  visibleRows: readonly VisibleRow[],
+  result: EngineResult | null,
+  previewScheduleByRowId?: ReadonlyMap<Id, GanttScheduleOverride>,
+): number {
+  if (!result || visibleRows.length === 0) {
+    return 0;
+  }
+  let count = 0;
+  for (const visibleRow of visibleRows) {
+    if (
+      hasRowScheduleBar(
+        result.rows.get(visibleRow.rowId),
+        previewScheduleByRowId?.get(visibleRow.rowId),
+      )
+    ) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+export function buildGanttBarAriaLabel(
+  params: Parameters<typeof buildGanttBarTooltip>[0],
+): string {
+  const [title = '', details = ''] = buildGanttBarTooltip(params).split('\n');
+  const flatDetails = details.replace(/\s*·\s*/g, ', ');
+  return flatDetails.length > 0 ? `${title}, ${flatDetails}` : title;
+}
+
+export type GanttBarKeyAction = 'select' | 'open_details' | 'blur' | null;
+
+export function resolveGanttBarKeyAction(event: {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  isComposing?: boolean;
+}): GanttBarKeyAction {
+  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) {
+    return null;
+  }
+  if (event.key === 'Enter') {
+    return 'open_details';
+  }
+  if (event.key === ' ') {
+    return 'select';
+  }
+  if (event.key === 'Escape') {
+    return 'blur';
+  }
+  return null;
 }

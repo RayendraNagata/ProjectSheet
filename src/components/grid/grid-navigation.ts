@@ -108,6 +108,37 @@ export function isPrintableKeyEvent(event: PrintableKeyLike): boolean {
   );
 }
 
+/**
+ * Advances Tab / Shift+Tab within the grid, returning null at the first/last cell
+ * (or when current is missing/stale) so native focus can exit role="grid" (WCAG 2.1.2).
+ */
+export function resolveTabMove(
+  current: CellCoords | null,
+  shiftKey: boolean,
+  visibleRows: readonly VisibleRow[],
+  orderedColumns: readonly Column[],
+): CellCoords | null {
+  if (!current || visibleRows.length === 0 || orderedColumns.length === 0) {
+    return null;
+  }
+  if (resolveCellPosition(current, visibleRows, orderedColumns) === null) {
+    return null;
+  }
+  const next = moveCell(current, shiftKey ? 'prev' : 'next', visibleRows, orderedColumns);
+  if (!next || (next.rowId === current.rowId && next.columnId === current.columnId)) {
+    return null;
+  }
+  return next;
+}
+
+export const READ_ONLY_CELL_TOAST_ID = 'read-only-cell-notice';
+
+export function getReadOnlyCellFeedback(columnType: Column['type']): string {
+  return columnType === 'PREDECESSOR'
+    ? 'Parent rows cannot have predecessors'
+    : 'Auto-calculated from child rows';
+}
+
 export function computeHorizontalScrollTarget({
   colLeft,
   colWidth,

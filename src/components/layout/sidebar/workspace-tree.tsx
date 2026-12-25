@@ -514,54 +514,46 @@ export function WorkspaceTree({ tree }: { tree: WorkspaceTree }) {
 
   return (
     <div className="flex flex-col gap-1">
+      <div className="mb-1 flex items-center gap-1.5 px-1">
+        <Button
+          type="button"
+          size="xs"
+          className="min-w-0 flex-1 justify-center gap-1 whitespace-nowrap"
+          onClick={() => setNewSheetState({ open: true, folderId: null })}
+        >
+          <Plus className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>New Sheet</span>
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="xs"
+          className="shrink-0 gap-1 px-2 whitespace-nowrap"
+          onClick={() => setImportState({ open: true, folderId: null })}
+        >
+          <Upload className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>Import</span>
+        </Button>
+      </div>
+
       <div className="flex h-7 items-center justify-between px-2">
         <span className="text-muted-foreground truncate text-[11px] font-medium tracking-wider uppercase">
           {displayTree.workspace.name}
         </span>
-        <div className="flex items-center gap-0.5">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="New folder"
-                onClick={() => setCreateFolderOpen(true)}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <FolderPlus className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="right">New folder</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="Import CSV or XLSX"
-                onClick={() => setImportState({ open: true, folderId: null })}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <Upload className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="right">Import CSV / XLSX</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-xs"
-                aria-label="New sheet"
-                onClick={() => setNewSheetState({ open: true, folderId: null })}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <Plus className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent side="right">New sheet</TooltipContent>
-          </Tooltip>
-        </div>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon-xs"
+              aria-label="New folder"
+              onClick={() => setCreateFolderOpen(true)}
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <FolderPlus className="size-3.5" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="right">New folder</TooltipContent>
+        </Tooltip>
       </div>
 
       {!hasAnyItems ? (

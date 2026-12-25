@@ -10,6 +10,7 @@ type TextColumn = Extract<Column, { type: 'TEXT' }>;
 export function TextCell({
   column,
   value,
+  placeholder,
   isParent,
   isEditing,
   initialInput,
@@ -30,6 +31,13 @@ export function TextCell({
 
   const text = typeof value === 'string' ? value : '';
   if (text === '') {
+    if (placeholder) {
+      return (
+        <span className="text-muted-foreground/60 block min-w-0 truncate italic">
+          {placeholder}
+        </span>
+      );
+    }
     return null;
   }
 

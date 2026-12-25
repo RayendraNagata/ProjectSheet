@@ -16,6 +16,7 @@ export type InsertRowPlacement = 'above' | 'below' | 'end';
 export interface InsertRowOptions {
   referenceRowId: Id | null;
   placement: InsertRowPlacement;
+  initialCells?: RowCells;
 }
 
 export interface InsertRowPlan {
@@ -179,7 +180,7 @@ export function buildInsertRowOps(
     id: newRowId,
     parentId,
     position,
-    cells: {},
+    cells: options.initialCells ? cloneCells(options.initialCells) : {},
     notes: '',
     links: [],
     collapsed: false,

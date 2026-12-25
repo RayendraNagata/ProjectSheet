@@ -13,6 +13,7 @@ import {
   MoreHorizontal,
 } from 'lucide-react';
 import { memo, useRef } from 'react';
+import { toast } from 'sonner';
 import { Checkbox } from '@/components/ui/checkbox';
 import { ROW_ALERT_LABELS, type RowAlert } from '@/lib/sheet/alerts';
 import {
@@ -23,10 +24,11 @@ import {
 import type { CellValue, Column, Id, Row } from '@/lib/sheet/types';
 import { cn } from '@/lib/utils';
 import { getFormatColorClasses, GRID_ALERT_CLASSES } from '../sheet/color-tokens';
-import { GUTTER_WIDTH, INDENT_PX, ROW_HEIGHT } from '../sheet/layout-constants';
+import { ADD_COLUMN_WIDTH, GUTTER_WIDTH, INDENT_PX, ROW_HEIGHT } from '../sheet/layout-constants';
 import { canEditCell } from './cell-edit-helpers';
 import { CellRenderer } from './cells/cell-renderer';
 import type { CellCommitOptions, CellCommitResult } from './cells/cell-types';
+import { getReadOnlyCellFeedback, READ_ONLY_CELL_TOAST_ID } from './grid-navigation';
 
 function RowAlertIcon({ alert }: { alert: RowAlert }) {
   switch (alert) {
@@ -68,6 +70,7 @@ export interface GridRowProps {
   activeColumnId: Id | null;
   editingColumnId: Id | null;
   editingInitialInput: string | undefined;
+  emptyPrimaryPlaceholder?: string;
   onSelectCell: (rowId: Id, columnId: Id) => void;
   onStartEdit: (rowId: Id, columnId: Id) => void;
   onCommitCell: (
@@ -77,6 +80,7 @@ export interface GridRowProps {
     options?: CellCommitOptions,
   ) => CellCommitResult;
   onCancelEdit: (options?: { restoreFocus?: boolean }) => void;
+  onEditSelectOptions?: (columnId: Id) => void;
   onToggleSelectRow: (rowId: Id, shiftKey: boolean) => void;
   onToggleCollapse: (rowId: Id) => void;
   onOpenRowMenu: (rowId: Id, x: number, y: number) => void;
@@ -108,15 +112,18 @@ function GridRowComponent({
   activeColumnId,
   editingColumnId,
   editingInitialInput,
+  emptyPrimaryPlaceholder,
   onSelectCell,
   onStartEdit,
   onCommitCell,
   onCancelEdit,
+  onEditSelectOptions,
   onToggleSelectRow,
   onToggleCollapse,
   onOpenRowMenu,
   onOpenRowDetails,
 }: GridRowProps) {
+  const isRowActive = activeColumnId !== null;
   const shiftClickRef = useRef(false);
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, isDragging } = useSortable({
     id: row.id,
@@ -239,7 +246,7 @@ function GridRowComponent({
             const rect = event.currentTarget.getBoundingClientRect();
             onOpenRowMenu(row.id, rect.left, rect.bottom);
           }}
-          className="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex size-[18px] shrink-0 items-center justify-center rounded opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-none"
+          className="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex size-[18px] shrink-0 items-center justify-center rounded opacity-70 transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-none md:opacity-0 md:group-hover/row:opacity-100 md:group-focus-within/row:opacity-100"
         >
           <MoreHorizontal className="size-3.5" aria-hidden="true" />
         </button>
@@ -257,7 +264,10 @@ function GridRowComponent({
           onDoubleClick={(event) => {
             event.stopPropagation();
           }}
-          className="text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex size-4 shrink-0 items-center justify-center rounded opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-none"
+          className={cn(
+            'text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-ring inline-flex size-4 shrink-0 items-center justify-center rounded transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-none md:group-hover/row:opacity-100 md:group-focus-within/row:opacity-100',
+            isRowActive ? 'opacity-60' : 'opacity-70 md:opacity-0',
+          )}
         >
           <Maximize2 className="size-3" aria-hidden="true" />
         </button>
@@ -288,6 +298,8 @@ function GridRowComponent({
         const handleCellDoubleClick = () => {
           if (editable && col.type !== 'CHECKBOX') {
             onStartEdit(row.id, col.id);
+          } else if (isReadOnly) {
+            toast.info(getReadOnlyCellFeedback(col.type), { id: READ_ONLY_CELL_TOAST_ID });
           }
         };
 
@@ -392,6 +404,7 @@ function GridRowComponent({
                     rowId={row.id}
                     displayNumber={displayNumber}
                     predecessorText={predecessorText}
+                    placeholder={emptyPrimaryPlaceholder}
                     isParent={isParent}
                     isReadOnly={isReadOnly}
                     isEditing={isEditing}
@@ -483,6 +496,8 @@ function GridRowComponent({
                 initialInput={isEditing ? editingInitialInput : undefined}
                 onCommit={handleCommit}
                 onCancel={onCancelEdit}
+                onStartEdit={onStartEdit}
+                onEditSelectOptions={onEditSelectOptions}
               />
             </div>
             {isReadOnly && !isEditing ? (
@@ -497,7 +512,10 @@ function GridRowComponent({
                     ? 'Parent rows cannot have predecessors'
                     : 'Read-only rolled-up value'
                 }
-                className="text-muted-foreground/70 ml-1 inline-flex shrink-0 items-center opacity-0 transition-opacity group-hover/row:opacity-100"
+                className={cn(
+                  'text-muted-foreground/70 ml-1 inline-flex shrink-0 items-center transition-opacity group-hover/row:opacity-100',
+                  isActive ? 'opacity-45' : 'opacity-0',
+                )}
               >
                 <Lock className="size-3" aria-hidden="true" />
               </span>
@@ -505,6 +523,13 @@ function GridRowComponent({
           </div>
         );
       })}
+
+      <div
+        role="gridcell"
+        aria-colindex={columns.length + 2}
+        className="shrink-0"
+        style={{ width: ADD_COLUMN_WIDTH }}
+      />
     </div>
   );
 }
@@ -512,6 +537,12 @@ function GridRowComponent({
 function areGridRowPropsEqual(prev: GridRowProps, next: GridRowProps): boolean {
   if (prev === next) {
     return true;
+  }
+  if (prev.emptyPrimaryPlaceholder !== next.emptyPrimaryPlaceholder) {
+    return false;
+  }
+  if (prev.onEditSelectOptions !== next.onEditSelectOptions) {
+    return false;
   }
   const prevKeys = Object.keys(prev) as (keyof GridRowProps)[];
   for (const key of prevKeys) {

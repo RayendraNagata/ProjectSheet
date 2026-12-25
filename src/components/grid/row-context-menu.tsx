@@ -9,6 +9,10 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import {
+  formatModShortcut,
+  useIsMacPlatform,
+} from '@/components/sheet/keyboard-shortcuts';
 import type { Id } from '@/lib/sheet/types';
 
 export interface RowContextMenuAnchor {
@@ -36,6 +40,7 @@ export function RowContextMenu({
   onDuplicate,
   onDelete,
 }: RowContextMenuProps) {
+  const isMac = useIsMacPlatform();
   const menuKey = anchor ? `${anchor.rowId}:${anchor.x}:${anchor.y}` : 'closed';
 
   return (
@@ -88,7 +93,7 @@ export function RowContextMenu({
           >
             <ArrowDownFromLine className="size-3.5" aria-hidden="true" />
             <span>Insert row below</span>
-            <DropdownMenuShortcut>Ctrl+Enter</DropdownMenuShortcut>
+            <DropdownMenuShortcut>{formatModShortcut('Enter', isMac)}</DropdownMenuShortcut>
           </DropdownMenuItem>
           <DropdownMenuItem
             onSelect={() => {

@@ -1,7 +1,7 @@
 'use client';
 
 import { useDroppable } from '@dnd-kit/core';
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, Plus } from 'lucide-react';
 import { getColorTokenClasses, type RowAlert } from '@/components/sheet/color-tokens';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { KanbanLane as KanbanLaneModel } from '@/lib/sheet/kanban-ops';
@@ -20,6 +20,7 @@ export interface KanbanLaneProps {
   shouldSuppressClick: () => boolean;
   onOpenRowDetails: (rowId: Id) => void;
   onMoveCard: (rowId: Id, targetOptionId: Id | null) => void;
+  onAddCard?: (optionId: Id | null) => void;
 }
 
 export function KanbanLane({
@@ -33,6 +34,7 @@ export function KanbanLane({
   shouldSuppressClick,
   onOpenRowDetails,
   onMoveCard,
+  onAddCard,
 }: KanbanLaneProps) {
   const { setNodeRef } = useDroppable({
     id: lane.droppableId,
@@ -108,6 +110,20 @@ export function KanbanLane({
           ))
         )}
       </div>
+
+      {onAddCard ? (
+        <div className="border-border/60 shrink-0 border-t p-1.5">
+          <button
+            type="button"
+            onClick={() => onAddCard(lane.optionId)}
+            aria-label={`Add card to ${lane.title}`}
+            className="text-muted-foreground hover:bg-background/80 hover:text-foreground focus-visible:ring-ring flex w-full items-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:outline-none"
+          >
+            <Plus className="size-3.5 shrink-0" aria-hidden="true" />
+            <span>Add card</span>
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }

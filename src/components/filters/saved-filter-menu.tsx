@@ -72,7 +72,7 @@ export function SavedFilterMenu({
 
   const validationOutcome = validateFilterDefinition(effectiveFilter, columns);
   const definitionError = hasInvalidCondition
-    ? 'Fix incomplete condition values before saving this view.'
+    ? 'Fix incomplete condition values before saving this filter.'
     : !validationOutcome.ok
       ? (validationOutcome.errors[0]?.message ?? 'Invalid filter definition.')
       : null;
@@ -92,7 +92,7 @@ export function SavedFilterMenu({
     }
     const trimmed = saveName.trim();
     if (trimmed.length === 0) {
-      setSaveError('Enter a name for the saved view.');
+      setSaveError('Enter a name for the saved filter.');
       return;
     }
     if (trimmed.length > MAX_FILTER_NAME_LENGTH) {
@@ -139,7 +139,7 @@ export function SavedFilterMenu({
     if (!renameTarget) return;
     const trimmed = renameName.trim();
     if (trimmed.length === 0) {
-      setRenameError('Enter a name for the saved view.');
+      setRenameError('Enter a name for the saved filter.');
       return;
     }
     if (trimmed.length > MAX_FILTER_NAME_LENGTH) {
@@ -191,19 +191,19 @@ export function SavedFilterMenu({
             disabled={disabled}
             aria-label={
               activeSavedFilter
-                ? `Saved views — active: ${activeSavedFilter.name}${isDirty ? ' (modified)' : ''}`
-                : 'Saved views'
+                ? `Saved filters — active: ${activeSavedFilter.name}${isDirty ? ' (modified)' : ''}`
+                : 'Saved filters'
             }
-            className="max-w-[160px]"
+            className="max-w-[120px] xl:max-w-[144px]"
           >
             <Bookmark className="size-3.5 shrink-0" aria-hidden="true" />
             <span className="hidden truncate sm:inline">
-              {activeSavedFilter ? activeSavedFilter.name : 'Views'}
+              {activeSavedFilter ? activeSavedFilter.name : 'Saved filters'}
             </span>
             {activeSavedFilter !== null && isDirty ? (
               <span
                 aria-label="Modified"
-                title="Unsaved changes to this view"
+                title="Unsaved changes to this saved filter"
                 className="size-1.5 shrink-0 rounded-full bg-amber-500"
               />
             ) : null}
@@ -211,7 +211,7 @@ export function SavedFilterMenu({
         </PopoverTrigger>
         <PopoverContent align="start" className="w-64 p-1.5">
           <div className="mb-1 px-2 py-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-            Saved views
+            Saved filters
           </div>
 
           <button
@@ -229,7 +229,7 @@ export function SavedFilterMenu({
               )}
               aria-hidden="true"
             />
-            <span className="truncate">All rows (no saved view)</span>
+            <span className="truncate">All rows (no saved filter)</span>
           </button>
 
           {savedFilters.length > 0 ? (
@@ -268,7 +268,7 @@ export function SavedFilterMenu({
                     </button>
                     <button
                       type="button"
-                      aria-label={`Rename saved view ${filter.name}`}
+                      aria-label={`Rename saved filter ${filter.name}`}
                       title="Rename"
                       onClick={() => openRenameDialog(filter)}
                       className="text-muted-foreground hover:text-foreground focus-visible:ring-ring inline-flex size-6 shrink-0 items-center justify-center rounded opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-none md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
@@ -277,7 +277,7 @@ export function SavedFilterMenu({
                     </button>
                     <button
                       type="button"
-                      aria-label={`Delete saved view ${filter.name}`}
+                      aria-label={`Delete saved filter ${filter.name}`}
                       title="Delete"
                       onClick={() => openDeleteDialog(filter)}
                       className="text-muted-foreground hover:text-destructive focus-visible:ring-ring inline-flex size-6 shrink-0 items-center justify-center rounded opacity-70 transition-opacity hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-none md:opacity-0 md:group-hover:opacity-100 md:group-focus-within:opacity-100"
@@ -289,7 +289,7 @@ export function SavedFilterMenu({
               })}
             </ul>
           ) : (
-            <p className="text-muted-foreground px-2 py-2 text-xs">No saved views yet.</p>
+            <p className="text-muted-foreground px-2 py-2 text-xs">No saved filters yet.</p>
           )}
 
           <div className="bg-border my-1.5 h-px" aria-hidden="true" />
@@ -331,7 +331,7 @@ export function SavedFilterMenu({
             className="hover:bg-muted focus-visible:ring-ring flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs focus-visible:ring-2 focus-visible:outline-none"
           >
             <Plus className="size-3.5 shrink-0" aria-hidden="true" />
-            <span>Save as new view…</span>
+            <span>Save as new filter…</span>
           </button>
         </PopoverContent>
       </Popover>
@@ -340,14 +340,14 @@ export function SavedFilterMenu({
         <DialogContent className="sm:max-w-sm">
           <form onSubmit={handleConfirmSave}>
             <DialogHeader>
-              <DialogTitle>Save as new view</DialogTitle>
+              <DialogTitle>Save as new filter</DialogTitle>
               <DialogDescription>
                 Saves the current search, filter conditions, and sort keys for quick reuse.
               </DialogDescription>
             </DialogHeader>
             <div className="my-4 space-y-2">
               <label htmlFor="saved-filter-name" className="text-xs font-medium">
-                View name
+                Filter name
               </label>
               <Input
                 id="saved-filter-name"
@@ -382,7 +382,7 @@ export function SavedFilterMenu({
                 size="sm"
                 disabled={isBusy || definitionError !== null}
               >
-                Save view
+                Save filter
               </Button>
             </DialogFooter>
           </form>
@@ -398,14 +398,14 @@ export function SavedFilterMenu({
         <DialogContent className="sm:max-w-sm">
           <form onSubmit={handleConfirmRename}>
             <DialogHeader>
-              <DialogTitle>Rename saved view</DialogTitle>
+              <DialogTitle>Rename saved filter</DialogTitle>
               <DialogDescription>
-                Update the display name for this saved filter view.
+                Update the display name for this saved filter.
               </DialogDescription>
             </DialogHeader>
             <div className="my-4 space-y-2">
               <label htmlFor="rename-filter-name" className="text-xs font-medium">
-                View name
+                Filter name
               </label>
               <Input
                 id="rename-filter-name"
@@ -450,7 +450,7 @@ export function SavedFilterMenu({
       >
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
-            <DialogTitle>Delete saved view</DialogTitle>
+            <DialogTitle>Delete saved filter</DialogTitle>
             <DialogDescription>
               Delete &ldquo;{deleteTarget?.name}&rdquo;? Your sheet rows and columns will not be affected.
             </DialogDescription>

@@ -11,12 +11,14 @@ import {
   buildDependencyElbowPath,
   buildOrthogonalRoundedPath,
   computeVisibleDependencyArrows,
+  formatDependencyAriaLabel,
   formatDependencyTooltip,
   formatFsLag,
   getConnectorHandleGeometry,
   hitTestGanttBarTarget,
   planCreateGanttDependency,
   planDeleteGanttDependency,
+  resolveGanttDependencyKeyAction,
   validateCreateGanttDependency,
 } from './gantt-dependency-geometry';
 import { getLeafResizeHandlesGeometry } from './gantt-drag-math';
@@ -145,6 +147,28 @@ describe('gantt/gantt-dependency-geometry', () => {
     expect(formatDependencyTooltip({ lagDays: 0 }, 1, 2)).toBe(
       'Row 1 → Row 2 (FS) — Click to select, Delete to remove',
     );
+    expect(formatDependencyAriaLabel({ lagDays: 2 }, 3, 5)).toBe(
+      'Dependency from Row 3 to Row 5 (FS+2d). Press Enter to select, Delete to remove.',
+    );
+    expect(formatDependencyAriaLabel({ lagDays: 0 }, 1, 2)).toBe(
+      'Dependency from Row 1 to Row 2 (FS). Press Enter to select, Delete to remove.',
+    );
+  });
+
+  it('resolves keyboard actions for dependency arrows and ignores modifiers or composing input', () => {
+    const base = { ctrlKey: false, metaKey: false, altKey: false };
+    expect(resolveGanttDependencyKeyAction({ ...base, key: 'Enter' })).toBe('select');
+    expect(resolveGanttDependencyKeyAction({ ...base, key: ' ' })).toBe('select');
+    expect(resolveGanttDependencyKeyAction({ ...base, key: 'Delete' })).toBe('delete');
+    expect(resolveGanttDependencyKeyAction({ ...base, key: 'Backspace' })).toBe('delete');
+    expect(resolveGanttDependencyKeyAction({ ...base, key: 'Escape' })).toBe('deselect');
+    expect(resolveGanttDependencyKeyAction({ ...base, key: 'a' })).toBeNull();
+    expect(resolveGanttDependencyKeyAction({ ...base, key: 'Delete', ctrlKey: true })).toBeNull();
+    expect(resolveGanttDependencyKeyAction({ ...base, key: 'Delete', metaKey: true })).toBeNull();
+    expect(resolveGanttDependencyKeyAction({ ...base, key: 'Enter', altKey: true })).toBeNull();
+    expect(
+      resolveGanttDependencyKeyAction({ ...base, key: 'Backspace', isComposing: true }),
+    ).toBeNull();
   });
 
   it('builds direct 3-segment elbows and wrap-around 5-segment Z-paths with zero-length safety', () => {

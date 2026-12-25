@@ -13,6 +13,13 @@ export interface Command {
   inverse: SheetOp[];
 }
 
+export function canUndoCommand(
+  past: readonly Pick<Command, 'id'>[],
+  commandId: string | null,
+): boolean {
+  return commandId !== null && past.length > 0 && past[past.length - 1]!.id === commandId;
+}
+
 export interface UndoStoreState {
   past: Command[];
   future: Command[];

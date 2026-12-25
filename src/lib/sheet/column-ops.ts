@@ -94,8 +94,39 @@ export interface InsertColumnInput {
   referenceColId: Id | null;
   placement: 'left' | 'right' | 'end';
   width?: number;
+  config?: ColumnConfig;
   createColumnId?: () => Id;
 }
+
+export type SelectOptionPresetKey = 'status' | 'priority';
+
+export interface SelectOptionPreset {
+  key: SelectOptionPresetKey;
+  label: string;
+  options: readonly { label: string; color: ColorToken }[];
+}
+
+export const SELECT_OPTION_PRESETS: Readonly<Record<SelectOptionPresetKey, SelectOptionPreset>> = {
+  status: {
+    key: 'status',
+    label: 'Status',
+    options: [
+      { label: 'Not Started', color: 'gray' },
+      { label: 'In Progress', color: 'blue' },
+      { label: 'Blocked', color: 'red' },
+      { label: 'Done', color: 'green' },
+    ],
+  },
+  priority: {
+    key: 'priority',
+    label: 'Priority',
+    options: [
+      { label: 'Low', color: 'gray' },
+      { label: 'Medium', color: 'amber' },
+      { label: 'High', color: 'red' },
+    ],
+  },
+};
 
 export interface UpdateNumberConfigInput {
   format: NumberFormat;
@@ -134,6 +165,19 @@ export function validateColumnNameInput(
     return fail('DUPLICATE_COLUMN_NAME', `Column name "${trimmed}" already exists in this sheet.`);
   }
   return { ok: true, value: trimmed };
+}
+
+export function pickUniqueColumnName(baseName: string, columns: readonly Column[]): string {
+  const taken = new Set(columns.map((col) => col.name.trim().toLowerCase()));
+  const trimmed = baseName.trim();
+  if (!taken.has(trimmed.toLowerCase())) {
+    return trimmed;
+  }
+  let suffix = 2;
+  while (taken.has(`${trimmed} ${suffix}`.toLowerCase())) {
+    suffix += 1;
+  }
+  return `${trimmed} ${suffix}`;
 }
 
 export function hasPredecessorColumn(columns: readonly Column[]): boolean {
@@ -266,13 +310,31 @@ export function buildInsertColumnOps(
   }
 
   const columnId = (input.createColumnId ?? (() => crypto.randomUUID()))();
+  let config: ColumnConfig = defaultColumnConfig(input.type);
+  if (
+    input.config !== undefined &&
+    (input.type === 'SINGLE_SELECT' || input.type === 'MULTI_SELECT')
+  ) {
+    if (!('options' in input.config) || !Array.isArray(input.config.options)) {
+      return fail(
+        'VALIDATION_ERROR',
+        `Invalid options config for ${COLUMN_TYPE_LABELS[input.type]} column.`,
+      );
+    }
+    const validated = validateSelectOptions(doc, input.config.options);
+    if (!validated.ok) {
+      return validated;
+    }
+    config = { options: validated.value };
+  }
+
   ops.push({
     type: 'column.insert',
     column: {
       id: columnId,
       name: nameOutcome.value,
       type: input.type,
-      config: defaultColumnConfig(input.type),
+      config,
       position,
       width: clampColumnWidth(input.width ?? DEFAULT_COLUMN_WIDTH),
       hidden: false,
@@ -532,6 +594,87 @@ export function nextSelectOptionColor(existing: readonly SelectOption[]): ColorT
   return COLOR_TOKENS[existing.length % COLOR_TOKENS.length]!;
 }
 
+export function instantiateSelectOptionPreset(
+  presetKey: SelectOptionPresetKey,
+  createId: () => Id = () => crypto.randomUUID(),
+): SelectOption[] {
+  const preset = SELECT_OPTION_PRESETS[presetKey];
+  return preset.options.map((opt) => ({
+    id: createId(),
+    label: opt.label,
+    color: opt.color,
+  }));
+}
+
+export function parseQuickSelectOptions(
+  raw: string,
+  existing: readonly SelectOption[] = [],
+  createId: () => Id = () => crypto.randomUUID(),
+): SelectOption[] {
+  const seen = new Set(existing.map((opt) => opt.label.trim().toLowerCase()));
+  const created: SelectOption[] = [];
+  const parts = raw.split(/[,\r\n]+/);
+  for (const part of parts) {
+    const trimmed = part.trim().slice(0, SELECT_OPTION_LABEL_MAX).trim();
+    if (trimmed.length === 0) {
+      continue;
+    }
+    const key = trimmed.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+    created.push({
+      id: createId(),
+      label: trimmed,
+      color: nextSelectOptionColor([...existing, ...created]),
+    });
+  }
+  return created;
+}
+
+function validateSelectOptions(
+  doc: SheetDocument,
+  options: readonly SelectOption[],
+  excludeColumnId?: Id,
+): OpsOutcome<SelectOption[]> {
+  const otherOptionIds = new Set<Id>();
+  for (const other of doc.columns) {
+    if (
+      other.id !== excludeColumnId &&
+      (other.type === 'SINGLE_SELECT' || other.type === 'MULTI_SELECT')
+    ) {
+      for (const opt of other.config.options) {
+        otherOptionIds.add(opt.id);
+      }
+    }
+  }
+
+  const seenIds = new Set<Id>();
+  const normalized: SelectOption[] = [];
+  for (const opt of options) {
+    if (opt.id.length === 0) {
+      return fail('VALIDATION_ERROR', 'Option ID must be non-empty.');
+    }
+    const trimmedLabel = opt.label.trim();
+    if (trimmedLabel.length === 0 || trimmedLabel.length > SELECT_OPTION_LABEL_MAX) {
+      return fail(
+        'VALIDATION_ERROR',
+        `Option label must be 1–${SELECT_OPTION_LABEL_MAX} characters.`,
+      );
+    }
+    if (!(COLOR_TOKENS as readonly string[]).includes(opt.color)) {
+      return fail('VALIDATION_ERROR', `Invalid color token "${opt.color}".`);
+    }
+    if (seenIds.has(opt.id) || otherOptionIds.has(opt.id)) {
+      return fail('VALIDATION_ERROR', `Option ID "${opt.id}" must be unique within the sheet.`);
+    }
+    seenIds.add(opt.id);
+    normalized.push({ id: opt.id, label: trimmedLabel, color: opt.color });
+  }
+  return { ok: true, value: normalized };
+}
+
 export function reorderSelectOptions(
   options: readonly SelectOption[],
   fromIndex: number,
@@ -571,37 +714,11 @@ export function buildUpdateSelectOptionsOps(
     );
   }
 
-  const otherOptionIds = new Set<Id>();
-  for (const other of doc.columns) {
-    if (other.id !== columnId && (other.type === 'SINGLE_SELECT' || other.type === 'MULTI_SELECT')) {
-      for (const opt of other.config.options) {
-        otherOptionIds.add(opt.id);
-      }
-    }
+  const validated = validateSelectOptions(doc, options, columnId);
+  if (!validated.ok) {
+    return validated;
   }
-
-  const seenIds = new Set<Id>();
-  const normalized: SelectOption[] = [];
-  for (const opt of options) {
-    if (opt.id.length === 0) {
-      return fail('VALIDATION_ERROR', 'Option ID must be non-empty.');
-    }
-    const trimmedLabel = opt.label.trim();
-    if (trimmedLabel.length === 0 || trimmedLabel.length > SELECT_OPTION_LABEL_MAX) {
-      return fail(
-        'VALIDATION_ERROR',
-        `Option label must be 1–${SELECT_OPTION_LABEL_MAX} characters.`,
-      );
-    }
-    if (!(COLOR_TOKENS as readonly string[]).includes(opt.color)) {
-      return fail('VALIDATION_ERROR', `Invalid color token "${opt.color}".`);
-    }
-    if (seenIds.has(opt.id) || otherOptionIds.has(opt.id)) {
-      return fail('VALIDATION_ERROR', `Option ID "${opt.id}" must be unique within the sheet.`);
-    }
-    seenIds.add(opt.id);
-    normalized.push({ id: opt.id, label: trimmedLabel, color: opt.color });
-  }
+  const normalized = validated.value;
 
   const currentOptions = col.config.options;
   const unchanged =

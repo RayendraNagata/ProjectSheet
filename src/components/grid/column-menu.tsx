@@ -77,7 +77,7 @@ export function ColumnMenu({
           onKeyDown={(event) => {
             event.stopPropagation();
           }}
-          className="text-muted-foreground hover:bg-background/80 hover:text-foreground focus-visible:ring-ring data-[state=open]:bg-background/80 data-[state=open]:text-foreground inline-flex size-5 shrink-0 items-center justify-center rounded opacity-0 transition-opacity group-hover/col:opacity-100 group-focus-within/col:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-none data-[state=open]:opacity-100"
+          className="text-muted-foreground hover:bg-background/80 hover:text-foreground focus-visible:ring-ring data-[state=open]:bg-background/80 data-[state=open]:text-foreground inline-flex size-5 shrink-0 items-center justify-center rounded opacity-70 transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:outline-none data-[state=open]:opacity-100 md:opacity-0 md:group-hover/col:opacity-100 md:group-focus-within/col:opacity-100"
         >
           <ChevronDown className="size-3.5" aria-hidden="true" />
         </button>

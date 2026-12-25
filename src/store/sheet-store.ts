@@ -88,8 +88,11 @@ export interface SheetStoreState {
   doc: SheetBundle | null;
   result: EngineResult | null;
   saveState: SaveState;
+  hasSavedSinceInit: boolean;
+  lastSaveError: string | null;
   initSheet: (bundle: SheetBundle) => void;
   dispatch: (input: DispatchInput) => DispatchResult;
+  updateSheetName: (sheetId: Id, name: string) => void;
   upsertSavedFilter: (filter: SavedFilter) => void;
   removeSavedFilter: (sheetId: Id, filterId: Id) => void;
   upsertConditionalRule: (rule: ConditionalRule) => void;
@@ -97,6 +100,19 @@ export interface SheetStoreState {
   setConditionalRules: (sheetId: Id, rules: ConditionalRule[]) => void;
   subscribeLifecycle: (hooks: SheetLifecycleHooks) => () => void;
   reset: () => void;
+}
+
+function formatRollbackError(reason: RollbackReason): string {
+  switch (reason) {
+    case 'network_or_server':
+      return 'Your unsaved changes could not reach the server after retrying and were rolled back to the last saved version.';
+    case 'conflict_refetch_failed':
+      return 'This sheet was updated elsewhere and could not be reloaded. Unsaved changes were rolled back.';
+    default: {
+      const _exhaustive: never = reason;
+      return _exhaustive;
+    }
+  }
 }
 
 interface DerivedBase {
@@ -228,6 +244,8 @@ export function createSheetStore(options?: SheetStoreOptions) {
         result: rebased.result,
         saveState:
           rebased.pending.length > 0 ? 'saving' : rebased.baseError !== null ? 'error' : 'idle',
+        hasSavedSinceInit: true,
+        lastSaveError: rebased.baseError !== null ? rebased.baseError.message : null,
       });
 
       for (const dropped of rebased.droppedBatches) {
@@ -250,6 +268,7 @@ export function createSheetStore(options?: SheetStoreOptions) {
         result: rebased.result,
         saveState:
           rebased.pending.length > 0 ? 'saving' : rebased.baseError !== null ? 'error' : 'idle',
+        lastSaveError: rebased.baseError !== null ? rebased.baseError.message : null,
       });
 
       if (failedBatch) {
@@ -272,6 +291,7 @@ export function createSheetStore(options?: SheetStoreOptions) {
         doc: derived.doc,
         result: derived.result,
         saveState: derived.error !== null ? 'error' : 'idle',
+        lastSaveError: derived.error !== null ? derived.error.message : null,
       });
       emitConflictReset({ sheetId: freshBundle.sheet.id, bundle: freshBundle });
     };
@@ -288,6 +308,7 @@ export function createSheetStore(options?: SheetStoreOptions) {
         doc: derived.doc,
         result: derived.result,
         saveState: 'error',
+        lastSaveError: formatRollbackError(reason),
       });
       emitRollbackAll({ sheetId: confirmed.sheet.id, commandIds, reason });
     };
@@ -326,6 +347,8 @@ export function createSheetStore(options?: SheetStoreOptions) {
       doc: null,
       result: null,
       saveState: 'idle',
+      hasSavedSinceInit: false,
+      lastSaveError: null,
 
       initSheet: (bundle) => {
         const { confirmed, pending } = get();
@@ -339,6 +362,7 @@ export function createSheetStore(options?: SheetStoreOptions) {
             doc: derived.doc,
             result: derived.result,
             saveState: derived.error !== null ? 'error' : 'idle',
+            lastSaveError: derived.error !== null ? derived.error.message : null,
           });
           if (derived.error !== null) {
             notify.error(derived.error.message);
@@ -355,6 +379,8 @@ export function createSheetStore(options?: SheetStoreOptions) {
           doc: derived.doc,
           result: derived.result,
           saveState: derived.error !== null ? 'error' : 'idle',
+          hasSavedSinceInit: false,
+          lastSaveError: derived.error !== null ? derived.error.message : null,
         });
         if (derived.error !== null) {
           notify.error(derived.error.message);
@@ -431,6 +457,7 @@ export function createSheetStore(options?: SheetStoreOptions) {
           result: outcome.value.result,
           pending: nextPending,
           saveState: 'saving',
+          lastSaveError: null,
         });
 
         emitDispatched({
@@ -444,6 +471,20 @@ export function createSheetStore(options?: SheetStoreOptions) {
 
         queue.openCoalescingAndScheduleFlush();
         return { ok: true, commandId };
+      },
+
+      updateSheetName: (sheetId, name) => {
+        const { confirmed, doc } = get();
+        if (!confirmed || confirmed.sheet.id !== sheetId) {
+          return;
+        }
+        if (confirmed.sheet.name === name && doc?.sheet.name === name) {
+          return;
+        }
+        set({
+          confirmed: { ...confirmed, sheet: { ...confirmed.sheet, name } },
+          doc: doc ? { ...doc, sheet: { ...doc.sheet, name } } : null,
+        });
       },
 
       upsertSavedFilter: (filter) => {
@@ -548,6 +589,8 @@ export function createSheetStore(options?: SheetStoreOptions) {
           doc: null,
           result: null,
           saveState: 'idle',
+          hasSavedSinceInit: false,
+          lastSaveError: null,
         });
       },
     };

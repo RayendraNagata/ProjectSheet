@@ -1,7 +1,8 @@
 'use client';
 
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, Plus, X } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { getColorTokenClasses } from '@/components/sheet/color-tokens';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -24,17 +25,24 @@ import {
   COLUMN_NAME_MAX,
   COLUMN_TYPE_LABELS,
   hasPredecessorColumn,
+  instantiateSelectOptionPreset,
+  parseQuickSelectOptions,
+  SELECT_OPTION_PRESETS,
   validateColumnNameInput,
+  type SelectOptionPresetKey,
 } from '@/lib/sheet/column-ops';
 import { countRulesReferencingColumn } from '@/lib/sheet/formatting';
 import {
   COLUMN_TYPES,
   type Column,
+  type ColumnConfig,
   type ColumnType,
   type ConditionalRule,
   type Id,
+  type SelectOption,
   type SheetDocument,
 } from '@/lib/sheet/types';
+import { cn } from '@/lib/utils';
 
 export interface AddColumnTarget {
   referenceColId: Id | null;
@@ -46,7 +54,12 @@ interface AddColumnDialogProps {
   doc: SheetDocument;
   target: AddColumnTarget | null;
   onOpenChange: (open: boolean) => void;
-  onConfirm: (name: string, type: ColumnType, target: AddColumnTarget) => boolean;
+  onConfirm: (
+    name: string,
+    type: ColumnType,
+    target: AddColumnTarget,
+    config?: ColumnConfig,
+  ) => boolean;
 }
 
 function AddColumnForm({
@@ -58,12 +71,20 @@ function AddColumnForm({
   doc: SheetDocument;
   target: AddColumnTarget;
   onCancel: () => void;
-  onConfirm: (name: string, type: ColumnType, target: AddColumnTarget) => boolean;
+  onConfirm: (
+    name: string,
+    type: ColumnType,
+    target: AddColumnTarget,
+    config?: ColumnConfig,
+  ) => boolean;
 }) {
   const [name, setName] = useState('');
   const [type, setType] = useState<ColumnType>('TEXT');
   const [touched, setTouched] = useState(false);
+  const [selectOptions, setSelectOptions] = useState<SelectOption[]>([]);
+  const [quickOptionsInput, setQuickOptionsInput] = useState('');
 
+  const isSelectType = type === 'SINGLE_SELECT' || type === 'MULTI_SELECT';
   const predExists = hasPredecessorColumn(doc.columns);
   const nameCheck = validateColumnNameInput(name, doc.columns);
   const showError = (touched || name.trim().length > 0) && !nameCheck.ok;
@@ -74,6 +95,19 @@ function AddColumnForm({
         ? `Insert a new column to the right of "${target.referenceColName}".`
         : 'Append a new column to the end of this sheet.';
 
+  const handleAddQuickOptions = () => {
+    const parsed = parseQuickSelectOptions(quickOptionsInput, selectOptions);
+    if (parsed.length > 0) {
+      setSelectOptions((prev) => [...prev, ...parsed]);
+    }
+    setQuickOptionsInput('');
+  };
+
+  const handleApplyPreset = (presetKey: SelectOptionPresetKey) => {
+    setSelectOptions(instantiateSelectOptionPreset(presetKey));
+    setQuickOptionsInput('');
+  };
+
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setTouched(true);
@@ -83,7 +117,16 @@ function AddColumnForm({
     if (type === 'PREDECESSOR' && predExists) {
       return;
     }
-    const ok = onConfirm(nameCheck.value, type, target);
+    let config: ColumnConfig | undefined;
+    if (isSelectType) {
+      // Auto-commit any pending comma-separated quick options on submit so nothing typed is lost.
+      const pending = parseQuickSelectOptions(quickOptionsInput, selectOptions);
+      const finalOptions = [...selectOptions, ...pending];
+      if (finalOptions.length > 0) {
+        config = { options: finalOptions };
+      }
+    }
+    const ok = onConfirm(nameCheck.value, type, target, config);
     if (ok) {
       onCancel();
     }
@@ -150,6 +193,94 @@ function AddColumnForm({
             </p>
           ) : null}
         </div>
+
+        {isSelectType ? (
+          <div className="border-border bg-muted/25 space-y-2.5 rounded-md border p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="add-col-quick-options" className="text-xs font-medium">
+                Options <span className="text-muted-foreground font-normal">(optional)</span>
+              </label>
+              <div className="flex items-center gap-1">
+                <span className="text-muted-foreground text-[11px]">Presets:</span>
+                {(['status', 'priority'] as const).map((presetKey) => (
+                  <Button
+                    key={presetKey}
+                    type="button"
+                    variant="outline"
+                    size="xs"
+                    onClick={() => handleApplyPreset(presetKey)}
+                  >
+                    {SELECT_OPTION_PRESETS[presetKey].label}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              <Input
+                id="add-col-quick-options"
+                value={quickOptionsInput}
+                placeholder="e.g. To Do, In Progress, Done"
+                onChange={(event) => setQuickOptionsInput(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter' && quickOptionsInput.trim().length > 0) {
+                    event.preventDefault();
+                    handleAddQuickOptions();
+                  }
+                }}
+                className="h-8 flex-1 text-xs"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={quickOptionsInput.trim().length === 0}
+                onClick={handleAddQuickOptions}
+              >
+                <Plus className="size-3.5" aria-hidden="true" />
+                <span>Add</span>
+              </Button>
+            </div>
+
+            {selectOptions.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {selectOptions.map((opt) => (
+                  <span
+                    key={opt.id}
+                    className={cn(
+                      'inline-flex max-w-full items-center gap-1 rounded-full border py-0.5 pr-1 pl-2 text-xs font-medium',
+                      getColorTokenClasses(opt.color).badge,
+                    )}
+                  >
+                    <span className="truncate">{opt.label}</span>
+                    <button
+                      type="button"
+                      aria-label={`Remove option ${opt.label}`}
+                      onClick={() =>
+                        setSelectOptions((prev) => prev.filter((item) => item.id !== opt.id))
+                      }
+                      className="hover:bg-foreground/10 focus-visible:ring-ring inline-flex size-4 shrink-0 items-center justify-center rounded-full focus-visible:ring-2 focus-visible:outline-none"
+                    >
+                      <X className="size-3" aria-hidden="true" />
+                    </button>
+                  </span>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => setSelectOptions([])}
+                  className="text-muted-foreground hover:text-foreground focus-visible:ring-ring rounded px-1 text-[11px] underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:outline-none"
+                >
+                  Clear
+                </button>
+              </div>
+            ) : (
+              <p className="text-muted-foreground text-[11px]">
+                Separate multiple choices with commas, or pick a preset above. You can also edit
+                options later.
+              </p>
+            )}
+          </div>
+        ) : null}
       </div>
 
       <DialogFooter>

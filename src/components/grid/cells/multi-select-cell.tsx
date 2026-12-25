@@ -46,9 +46,10 @@ function MultiSelectEditor({
   initialInput,
   onCommit,
   onCancel,
+  onEditSelectOptions,
 }: Pick<
   GridCellRenderProps<MultiSelectColumn>,
-  'column' | 'value' | 'initialInput' | 'onCommit' | 'onCancel'
+  'column' | 'value' | 'initialInput' | 'onCommit' | 'onCancel' | 'onEditSelectOptions'
 >) {
   const settledRef = useRef(false);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -149,51 +150,73 @@ function MultiSelectEditor({
         onClick={(event) => event.stopPropagation()}
         onDoubleClick={(event) => event.stopPropagation()}
       >
-        <div className="border-input flex items-center gap-1.5 rounded-md border px-2">
-          <Search className="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
-          <input
-            ref={searchRef}
-            type="text"
-            value={query}
-            placeholder="Search options…"
-            aria-label={`Search ${column.name} options`}
-            onChange={(event) => setQuery(event.target.value)}
-            className="h-7 w-full bg-transparent text-xs outline-none"
-          />
-        </div>
-
-        <div className="max-h-52 overflow-y-auto py-0.5">
-          {filteredOptions.length === 0 ? (
-            <div className="text-muted-foreground px-2 py-2 text-center text-xs">
-              No matching options
+        {column.config.options.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 px-2 py-3 text-center">
+            <p className="text-muted-foreground text-xs">No options yet</p>
+            {onEditSelectOptions ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  settledRef.current = true;
+                  onEditSelectOptions(column.id);
+                }}
+              >
+                Edit options…
+              </Button>
+            ) : null}
+          </div>
+        ) : (
+          <>
+            <div className="border-input flex items-center gap-1.5 rounded-md border px-2">
+              <Search className="text-muted-foreground size-3.5 shrink-0" aria-hidden="true" />
+              <input
+                ref={searchRef}
+                type="text"
+                value={query}
+                placeholder="Search options…"
+                aria-label={`Search ${column.name} options`}
+                onChange={(event) => setQuery(event.target.value)}
+                className="h-7 w-full bg-transparent text-xs outline-none"
+              />
             </div>
-          ) : (
-            filteredOptions.map((opt) => {
-              const checked = draftIds.has(opt.id);
-              const token = getColorTokenClasses(opt.color);
-              return (
-                <label
-                  key={opt.id}
-                  className="hover:bg-accent flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-xs"
-                >
-                  <Checkbox
-                    checked={checked}
-                    onCheckedChange={() => toggleOption(opt.id)}
-                    className="size-3.5"
-                  />
-                  <span
-                    className={cn(
-                      'inline-flex min-w-0 items-center truncate rounded-full border px-2 py-0.5 text-xs leading-tight font-medium',
-                      token.badge,
-                    )}
-                  >
-                    <span className="truncate">{opt.label}</span>
-                  </span>
-                </label>
-              );
-            })
-          )}
-        </div>
+
+            <div className="max-h-52 overflow-y-auto py-0.5">
+              {filteredOptions.length === 0 ? (
+                <div className="text-muted-foreground px-2 py-2 text-center text-xs">
+                  No matching options
+                </div>
+              ) : (
+                filteredOptions.map((opt) => {
+                  const checked = draftIds.has(opt.id);
+                  const token = getColorTokenClasses(opt.color);
+                  return (
+                    <label
+                      key={opt.id}
+                      className="hover:bg-accent flex cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-xs"
+                    >
+                      <Checkbox
+                        checked={checked}
+                        onCheckedChange={() => toggleOption(opt.id)}
+                        className="size-3.5"
+                      />
+                      <span
+                        className={cn(
+                          'inline-flex min-w-0 items-center truncate rounded-full border px-2 py-0.5 text-xs leading-tight font-medium',
+                          token.badge,
+                        )}
+                      >
+                        <span className="truncate">{opt.label}</span>
+                      </span>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+          </>
+        )}
 
         <div className="border-border flex items-center justify-between gap-2 border-t pt-1.5">
           <button
@@ -227,6 +250,7 @@ export function MultiSelectCell(props: GridCellRenderProps<MultiSelectColumn>) {
         initialInput={props.initialInput}
         onCommit={props.onCommit}
         onCancel={props.onCancel}
+        onEditSelectOptions={props.onEditSelectOptions}
       />
     );
   }

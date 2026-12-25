@@ -1,12 +1,20 @@
 'use client';
 
 import { useCallback, type KeyboardEvent } from 'react';
+import { toast } from 'sonner';
 import type { CellValue, Column, Id, Row } from '@/lib/sheet/types';
 import type { VisibleRow } from '@/lib/sheet/visible-rows';
 import type { CellCoords, EditingCellState } from '@/store/ui-store';
 import { canEditCell } from './cell-edit-helpers';
 import type { CellCommitOptions, CellCommitResult } from './cells/cell-types';
-import { isPrintableKeyEvent, moveCell, type MoveDirection } from './grid-navigation';
+import {
+  getReadOnlyCellFeedback,
+  isPrintableKeyEvent,
+  moveCell,
+  READ_ONLY_CELL_TOAST_ID,
+  resolveTabMove,
+  type MoveDirection,
+} from './grid-navigation';
 
 export interface UseGridKeyboardOptions {
   activeCell: CellCoords | null;
@@ -65,8 +73,9 @@ export function useGridKeyboard({
       }
       if (
         event.target instanceof Element &&
-        event.target.closest('button, [role="checkbox"], input, textarea, [contenteditable]') !==
-          null
+        event.target.closest(
+          'button, a[href], [role="checkbox"], [role="separator"], input, textarea, [contenteditable]',
+        ) !== null
       ) {
         return;
       }
@@ -112,13 +121,8 @@ export function useGridKeyboard({
       }
 
       if (event.key === 'Tab') {
-        const next = moveCell(
-          activeCell,
-          event.shiftKey ? 'prev' : 'next',
-          visibleRows,
-          orderedColumns,
-        );
-        // Only trap Tab inside the grid when there is a next cell to move to (avoids WCAG 2.1.2 trap).
+        const next = resolveTabMove(activeCell, event.shiftKey, visibleRows, orderedColumns);
+        // Only trap Tab inside the grid when navigation advances to a different cell (WCAG 2.1.2).
         if (next) {
           event.preventDefault();
           setActiveCell(next);
@@ -144,6 +148,8 @@ export function useGridKeyboard({
         event.preventDefault();
         if (editable && col.type !== 'CHECKBOX') {
           startEditing(activeCell.rowId, activeCell.columnId);
+        } else if (isReadOnly && col.type !== 'CHECKBOX') {
+          toast.info(getReadOnlyCellFeedback(col.type), { id: READ_ONLY_CELL_TOAST_ID });
         }
         return;
       }
@@ -168,6 +174,8 @@ export function useGridKeyboard({
               moveAfter: null,
               trigger: 'action',
             });
+          } else {
+            toast.info(getReadOnlyCellFeedback(col.type), { id: READ_ONLY_CELL_TOAST_ID });
           }
         }
         return;
@@ -180,14 +188,21 @@ export function useGridKeyboard({
             moveAfter: null,
             trigger: 'action',
           });
+        } else if (isReadOnly) {
+          toast.info(getReadOnlyCellFeedback(col.type), { id: READ_ONLY_CELL_TOAST_ID });
         }
         return;
       }
 
-      if (isPrintableKeyEvent(event)) {
-        if (editable && col.type !== 'CHECKBOX') {
-          event.preventDefault();
-          startEditing(activeCell.rowId, activeCell.columnId, event.key);
+      if (isPrintableKeyEvent(event) && event.key !== '?') {
+        if (col.type !== 'CHECKBOX') {
+          if (editable) {
+            event.preventDefault();
+            startEditing(activeCell.rowId, activeCell.columnId, event.key);
+          } else if (isReadOnly) {
+            event.preventDefault();
+            toast.info(getReadOnlyCellFeedback(col.type), { id: READ_ONLY_CELL_TOAST_ID });
+          }
         }
       }
     },

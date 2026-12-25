@@ -1124,5 +1124,34 @@ describe('tree-ops', () => {
         expect(canOutdentRows(doc, [rowId], tree)).toBe(canOutdentRows(doc, [rowId]));
       }
     });
+
+    it('pre-populates cloned initialCells on buildInsertRowOps and keeps empty cells when omitted', () => {
+      const doc = makeDoc();
+      const tags = [TAG_A];
+      const withCells = buildInsertRowOps(doc, {
+        referenceRowId: null,
+        placement: 'end',
+        initialCells: { [COL_STATUS]: OPT_IN_PROG, [COL_TAGS]: tags },
+      });
+      expect(withCells).not.toBeNull();
+      expect(withCells!.ops).toHaveLength(1);
+      const insertOp = withCells!.ops[0]!;
+      expect(insertOp.type).toBe('rows.insert');
+      if (insertOp.type === 'rows.insert') {
+        expect(insertOp.rows[0]!.cells).toEqual({
+          [COL_STATUS]: OPT_IN_PROG,
+          [COL_TAGS]: [TAG_A],
+        });
+        // Cloned array does not alias caller's input.
+        tags.push(TAG_B);
+        expect(insertOp.rows[0]!.cells[COL_TAGS]).toEqual([TAG_A]);
+      }
+
+      const empty = buildInsertRowOps(doc, { referenceRowId: null, placement: 'end' });
+      expect(empty).not.toBeNull();
+      if (empty!.ops[0]?.type === 'rows.insert') {
+        expect(empty!.ops[0].rows[0]!.cells).toEqual({});
+      }
+    });
   });
 });

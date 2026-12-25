@@ -1,6 +1,7 @@
 'use client';
 
 import type { VirtualItem } from '@tanstack/react-virtual';
+import { CalendarRange } from 'lucide-react';
 import {
   memo,
   useCallback,
@@ -20,6 +21,7 @@ import { H_SCROLLBAR_HEIGHT, ROW_HEIGHT } from '../sheet/layout-constants';
 import { hasOpenModalDialog, isEditableTarget } from '../sheet/use-sheet-shortcuts';
 import {
   buildStatusOptionColorMap,
+  countScheduledVisibleRows,
   getRowBarAnchor,
   type GanttRowAlert,
   type GanttScheduleOverride,
@@ -317,6 +319,11 @@ export function GanttView({
     return merged;
   }, [previewScheduleByRowId, dragPreviewMap]);
 
+  const scheduledBarCount = useMemo(
+    () => countScheduledVisibleRows(visibleRows, result, mergedPreviewMap),
+    [visibleRows, result, mergedPreviewMap],
+  );
+
   // Independent of `activeConnect` so pointermove during CONNECT never re-renders arrows.
   const dependencyArrows = useMemo(
     () =>
@@ -414,6 +421,12 @@ export function GanttView({
     }
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) {
+        return;
+      }
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[data-gantt-dependency-id]') !== null
+      ) {
         return;
       }
       if (isEditableTarget(event.target)) {
@@ -646,12 +659,13 @@ export function GanttView({
         timescaleViewportRef={timescaleViewportRef}
       />
 
-      <div
-        ref={bodyViewportRef}
-        onPointerDown={handleBodyPointerDown}
-        className="bg-background relative flex-1 overflow-x-hidden overflow-y-hidden"
-        aria-label="Gantt timeline"
-      >
+      <div className="relative flex min-w-0 flex-1">
+        <div
+          ref={bodyViewportRef}
+          onPointerDown={handleBodyPointerDown}
+          className="bg-background relative min-w-0 flex-1 overflow-x-hidden overflow-y-hidden"
+          aria-label="Gantt timeline"
+        >
         {visibleRows.length === 0 ? (
           <div
             className="relative h-40 min-w-full"
@@ -737,6 +751,8 @@ export function GanttView({
                   arrows={dependencyArrows}
                   selectedDependencyId={selectedDependencyId}
                   onSelectDependency={handleSelectDependency}
+                  onDeleteDependency={handleDeleteSelectedDependency}
+                  onClearSelection={clearSelectedDependency}
                   onOpenDependencyMenu={handleOpenDependencyMenu}
                 />
                 <GanttBars
@@ -802,6 +818,22 @@ export function GanttView({
             ) : null}
           </>
         )}
+        </div>
+
+        {visibleRows.length > 0 && scheduledBarCount === 0 ? (
+          <div
+            data-slot="gantt-empty-dates-overlay"
+            role="status"
+            className="pointer-events-none absolute inset-0 z-10"
+          >
+            <div className="sticky top-10 flex h-[min(100%,calc(100vh-14rem))] items-center justify-center p-4">
+              <div className="bg-background/90 border-border/80 text-muted-foreground flex max-w-xs items-center gap-2 rounded-lg border px-3.5 py-2 text-center text-xs shadow-xs backdrop-blur-[2px]">
+                <CalendarRange className="size-4 shrink-0 opacity-80" aria-hidden="true" />
+                <span>Enter Start and End dates in the grid to display timeline bars</span>
+              </div>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <div

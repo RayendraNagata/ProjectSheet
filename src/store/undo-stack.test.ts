@@ -45,7 +45,7 @@ import {
 import type { Column, Dependency, Row, SheetBundle, ViewState } from '@/lib/sheet/types';
 import { getVisibleRows } from '@/lib/sheet/visible-rows';
 import { createSheetStore, type SyncApiClient, type SyncNotifier } from './sheet-store';
-import { createUndoStore, extractUndoableOps, UNDO_STACK_CAP } from './undo-stack';
+import { canUndoCommand, createUndoStore, extractUndoableOps, UNDO_STACK_CAP } from './undo-stack';
 
 const SHEET_ID = 'sheet-1';
 const OTHER_SHEET_ID = 'sheet-2';
@@ -2159,5 +2159,45 @@ describe('row detail drawer operations (P2.12)', () => {
     expect(sheetStore.getState().doc!.viewConfig.showAlerts).toBe(true);
     expect(undoStore.getState().past).toHaveLength(1);
     expect(undoStore.getState().future).toHaveLength(0);
+  });
+
+  it('canUndoCommand returns true only when commandId matches the top of past', () => {
+    const past = [{ id: 'cmd-1' }, { id: 'cmd-2' }];
+    expect(canUndoCommand(past, 'cmd-2')).toBe(true);
+    expect(canUndoCommand(past, 'cmd-1')).toBe(false);
+    expect(canUndoCommand(past, 'cmd-3')).toBe(false);
+    expect(canUndoCommand(past, null)).toBe(false);
+    expect(canUndoCommand([], 'cmd-1')).toBe(false);
+
+    // Simulates Ctrl+Z removing the top command before a stale toast Undo click.
+    const bundle = makeBundle();
+    const sheetStore = createSheetStore({ api: makeOkApi(bundle), notify: makeNotifier() });
+    const undoStore = createUndoStore(sheetStore);
+    sheetStore.getState().initSheet(bundle);
+
+    const res1 = sheetStore.getState().dispatch({
+      ops: [{ type: 'cell.set', rowId: ROW_TASK_A, columnId: COL_PRIMARY, value: 'First' }],
+      label: 'First edit',
+    });
+    expect(res1.ok).toBe(true);
+    if (!res1.ok) return;
+    expect(canUndoCommand(undoStore.getState().past, res1.commandId)).toBe(true);
+
+    undoStore.getState().undo();
+    expect(canUndoCommand(undoStore.getState().past, res1.commandId)).toBe(false);
+
+    // A newer command on top also invalidates an older toast commandId.
+    const res2 = sheetStore.getState().dispatch({
+      ops: [{ type: 'cell.set', rowId: ROW_TASK_A, columnId: COL_PRIMARY, value: 'Second' }],
+      label: 'Second edit',
+    });
+    const res3 = sheetStore.getState().dispatch({
+      ops: [{ type: 'cell.set', rowId: ROW_TASK_A, columnId: COL_PRIMARY, value: 'Third' }],
+      label: 'Third edit',
+    });
+    expect(res2.ok && res3.ok).toBe(true);
+    if (!res2.ok || !res3.ok) return;
+    expect(canUndoCommand(undoStore.getState().past, res2.commandId)).toBe(false);
+    expect(canUndoCommand(undoStore.getState().past, res3.commandId)).toBe(true);
   });
 });

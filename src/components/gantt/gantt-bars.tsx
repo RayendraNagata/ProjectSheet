@@ -13,11 +13,13 @@ import {
   getGanttColorClasses,
 } from '../sheet/color-tokens';
 import {
+  buildGanttBarAriaLabel,
   buildGanttBarTooltip,
   buildMilestoneDiamondPoints,
   computeRowBarGeometry,
   resolveBarColorToken,
   resolveBarLabel,
+  resolveGanttBarKeyAction,
   type GanttBarLabelLayout,
   type GanttRowAlert,
   type GanttRowBarGeometry,
@@ -83,6 +85,7 @@ interface RenderBarEntry {
   geometry: GanttRowBarGeometry;
   label: GanttBarLabelLayout | null;
   tooltip: string;
+  ariaLabel: string;
   colorToken: ColorToken;
   isCritical: boolean;
   isSelected: boolean;
@@ -167,6 +170,17 @@ function GanttBarsComponent({
     const isActive = activeRowId === row.id;
     const alert = alertByRowId?.get(row.id) ?? null;
 
+    const tooltipParams = {
+      name,
+      displayNumber: visibleRow.displayNumber,
+      geometry,
+      hasPercentMapping,
+      percentComplete: computed?.percentComplete ?? null,
+      alert,
+      isCritical: criticalRowIds !== undefined ? isCritical : undefined,
+      totalFloatDays: totalFloatByRowId?.get(row.id),
+    };
+
     entries.push({
       row,
       rowIndex: virtualItem.index,
@@ -174,16 +188,8 @@ function GanttBarsComponent({
       computed,
       geometry,
       label: resolveBarLabel(rawName, geometry, range),
-      tooltip: buildGanttBarTooltip({
-        name,
-        displayNumber: visibleRow.displayNumber,
-        geometry,
-        hasPercentMapping,
-        percentComplete: computed?.percentComplete ?? null,
-        alert,
-        isCritical: criticalRowIds !== undefined ? isCritical : undefined,
-        totalFloatDays: totalFloatByRowId?.get(row.id),
-      }),
+      tooltip: buildGanttBarTooltip(tooltipParams),
+      ariaLabel: buildGanttBarAriaLabel(tooltipParams),
       colorToken: isCritical ? 'red' : resolveBarColorToken(row, statusColId, statusOptionColorById),
       isCritical,
       isSelected,
@@ -221,6 +227,7 @@ function GanttBarsComponent({
           geometry,
           label,
           tooltip,
+          ariaLabel,
           colorToken,
           isCritical,
           isSelected,
@@ -285,6 +292,9 @@ function GanttBarsComponent({
         return (
           <g
             key={row.id}
+            tabIndex={0}
+            role="button"
+            aria-label={ariaLabel}
             data-row-id={row.id}
             data-gantt-bar-kind={geometry.kind}
             data-gantt-parent={geometry.kind === 'parent' ? 'true' : undefined}
@@ -293,13 +303,29 @@ function GanttBarsComponent({
             data-gantt-context={visibleRow.isContext ? 'true' : undefined}
             data-gantt-dragging={isDraggingThis ? 'true' : undefined}
             className={cn(
-              'group/bar pointer-events-auto',
+              'group/bar focus-visible:outline-ring pointer-events-auto outline-none focus-visible:outline-2 focus-visible:outline-offset-2',
               cursorClass,
               visibleRow.isContext && 'opacity-45',
             )}
             onPointerDown={handleBodyPointerDown}
             onClick={() => onBarClick?.(row.id)}
             onDoubleClick={() => onBarDoubleClick?.(row.id)}
+            onKeyDown={(event) => {
+              const action = resolveGanttBarKeyAction(event);
+              if (!action) {
+                return;
+              }
+              event.preventDefault();
+              event.stopPropagation();
+              if (action === 'select') {
+                onBarClick?.(row.id);
+              } else if (action === 'open_details') {
+                onBarClick?.(row.id);
+                onBarDoubleClick?.(row.id);
+              } else if (action === 'blur') {
+                event.currentTarget.blur();
+              }
+            }}
           >
             <title>{tooltip}</title>
 
@@ -355,6 +381,7 @@ function GanttBarsComponent({
                         strokeWidth={isCritical || isDraggingThis ? 1.5 : 1}
                         className={cn(
                           palette.barStroke,
+                          'group-focus-visible/bar:stroke-primary',
                           (isActive || isSelected || isDraggingThis) && 'stroke-primary',
                         )}
                       />
@@ -464,7 +491,7 @@ function GanttBarsComponent({
                           className={cn(
                             parentStyle.fill,
                             parentStyle.stroke,
-                            'transition-opacity group-hover/bar:opacity-85',
+                            'group-focus-visible/bar:stroke-primary transition-opacity group-hover/bar:opacity-85',
                             (isActive || isSelected) && 'stroke-primary',
                           )}
                         />
@@ -499,7 +526,7 @@ function GanttBarsComponent({
                           className={cn(
                             palette.milestoneFill,
                             palette.milestoneStroke,
-                            'transition-opacity group-hover/bar:opacity-85',
+                            'group-focus-visible/bar:stroke-primary transition-opacity group-hover/bar:opacity-85',
                             (isActive || isSelected || isDraggingThis) && 'stroke-primary',
                           )}
                         />

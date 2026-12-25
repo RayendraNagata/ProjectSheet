@@ -65,6 +65,7 @@ export interface SheetSplitBodyProps {
   onEditSelectOptions: (columnId: Id) => void;
   onHideColumn: (columnId: Id) => void;
   onDeleteColumn: (columnId: Id) => void;
+  onAddColumn: () => void;
   onOpenRowDetails: (rowId: Id) => void;
   onSelectGanttRow: (rowId: Id) => void;
   onCommitGanttSchedule: (
@@ -123,6 +124,7 @@ export function SheetSplitBody({
   onEditSelectOptions,
   onHideColumn,
   onDeleteColumn,
+  onAddColumn,
   onOpenRowDetails,
   onSelectGanttRow,
   onCommitGanttSchedule,
@@ -272,6 +274,7 @@ export function SheetSplitBody({
             onEditSelectOptions={onEditSelectOptions}
             onHideColumn={onHideColumn}
             onDeleteColumn={onDeleteColumn}
+            onAddColumn={onAddColumn}
             onOpenRowDetails={onOpenRowDetails}
             paneWidth={effectiveGridWidth}
             gridFocusRef={gridFocusRef}

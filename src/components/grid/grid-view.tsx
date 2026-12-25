@@ -43,18 +43,29 @@ import type { VisibleRow } from '@/lib/sheet/visible-rows';
 import { cn } from '@/lib/utils';
 import { useSheetStore } from '@/store/sheet-store';
 import { useUiStore, type CellCoords } from '@/store/ui-store';
-import { GUTTER_WIDTH, H_SCROLLBAR_HEIGHT, INDENT_PX, ROW_HEIGHT } from '../sheet/layout-constants';
+import {
+  ADD_COLUMN_WIDTH,
+  GUTTER_WIDTH,
+  H_SCROLLBAR_HEIGHT,
+  INDENT_PX,
+  ROW_HEIGHT,
+} from '../sheet/layout-constants';
 import { commitCellEdit, commitPredecessorEdit } from './cell-edit-helpers';
 import type { CellCommitOptions, CellCommitResult } from './cells/cell-types';
 import { GridHeader, type GridColumnMeta } from './grid-header';
 import {
   buildChildCountMap,
   buildPredecessorTextMap,
+  computeAutoFitColumnWidth,
   computeDragDropGeometry,
   getGridContentWidth,
   getOrderedVisibleColumns,
 } from './grid-helpers';
-import { computeHorizontalScrollTarget, moveCell } from './grid-navigation';
+import {
+  computeHorizontalScrollTarget,
+  moveCell,
+  resolveCellPosition,
+} from './grid-navigation';
 import { GridRow } from './grid-row';
 import { RowContextMenu, type RowContextMenuAnchor } from './row-context-menu';
 import { useGridKeyboard } from './use-grid-keyboard';
@@ -124,6 +135,7 @@ export interface GridViewProps {
   onEditSelectOptions: (columnId: Id) => void;
   onHideColumn: (columnId: Id) => void;
   onDeleteColumn: (columnId: Id) => void;
+  onAddColumn: () => void;
   onOpenRowDetails: (rowId: Id) => void;
   paneWidth?: number;
   gridFocusRef?: RefObject<(() => void) | null>;
@@ -166,6 +178,7 @@ export function GridView({
   onEditSelectOptions,
   onHideColumn,
   onDeleteColumn,
+  onAddColumn,
   onOpenRowDetails,
   paneWidth,
   gridFocusRef,
@@ -255,7 +268,7 @@ export function GridView({
   }, [orderedColumns, resizePreview]);
 
   const totalContentWidth = useMemo(
-    () => getGridContentWidth(displayColumns, GUTTER_WIDTH),
+    () => getGridContentWidth(displayColumns, GUTTER_WIDTH, ADD_COLUMN_WIDTH),
     [displayColumns],
   );
 
@@ -403,6 +416,8 @@ export function GridView({
     result,
     visibleRows,
     visibleRowById,
+    rowsById,
+    predecessorTextByRowId,
     orderedColumns,
     parentReadOnlyColIds,
     columnOffsets,
@@ -418,6 +433,7 @@ export function GridView({
     onReorderRow,
     onInsertRowBelow,
     onOpenRowDetails,
+    onEditSelectOptions,
   });
 
   useEffect(() => {
@@ -426,6 +442,8 @@ export function GridView({
       result,
       visibleRows,
       visibleRowById,
+      rowsById,
+      predecessorTextByRowId,
       orderedColumns,
       parentReadOnlyColIds,
       columnOffsets,
@@ -441,12 +459,15 @@ export function GridView({
       onReorderRow,
       onInsertRowBelow,
       onOpenRowDetails,
+      onEditSelectOptions,
     };
   }, [
     doc,
     result,
     visibleRows,
     visibleRowById,
+    rowsById,
+    predecessorTextByRowId,
     orderedColumns,
     parentReadOnlyColIds,
     columnOffsets,
@@ -461,6 +482,7 @@ export function GridView({
     onReorderRow,
     onInsertRowBelow,
     onOpenRowDetails,
+    onEditSelectOptions,
   ]);
 
   const restoreGridFocus = useCallback(() => {
@@ -540,6 +562,29 @@ export function GridView({
     latestRef.current.onOpenRowDetails(rowId);
   }, []);
 
+  const handleEditSelectOptions = useCallback((columnId: Id) => {
+    latestRef.current.stopEditing();
+    latestRef.current.onEditSelectOptions(columnId);
+  }, []);
+
+  const handleGridFocus = useCallback((event: React.FocusEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) {
+      return;
+    }
+    const {
+      activeCell: cur,
+      visibleRows: curRows,
+      orderedColumns: curCols,
+      setActiveCell: setCell,
+    } = latestRef.current;
+    if (curRows.length === 0 || curCols.length === 0) {
+      return;
+    }
+    if (cur === null || resolveCellPosition(cur, curRows, curCols) === null) {
+      setCell({ rowId: curRows[0]!.rowId, columnId: curCols[0]!.id });
+    }
+  }, []);
+
   const handleInsertRowBelowShortcut = useCallback(() => {
     latestRef.current.onInsertRowBelow(latestRef.current.activeCell?.rowId ?? null);
   }, []);
@@ -608,6 +653,28 @@ export function GridView({
     },
     [],
   );
+
+  const handleAutoFitColumn = useCallback((columnId: Id) => {
+    resizeSessionRef.current?.cleanup();
+    setResizePreview(null);
+    const cur = latestRef.current;
+    const column = cur.orderedColumns.find((col) => col.id === columnId);
+    if (!column) {
+      return;
+    }
+    const width = computeAutoFitColumnWidth({
+      column,
+      isPrimary: column.id === cur.primaryColId,
+      visibleRows: cur.visibleRows,
+      rowsById: cur.rowsById,
+      result: cur.result,
+      viewConfig: cur.doc.viewConfig,
+      predecessorTextByRowId: cur.predecessorTextByRowId,
+    });
+    if (width !== column.width) {
+      onResizeColumnRef.current(columnId, width);
+    }
+  }, []);
 
   const clearDragState = useCallback(() => {
     activeDragRef.current = null;
@@ -905,6 +972,13 @@ export function GridView({
     };
   }, []);
 
+  const blankSheetPlaceholderRowId =
+    !hasActiveFilter &&
+    doc.rows.length === 1 &&
+    Object.keys(doc.rows[0]!.cells).length === 0
+      ? doc.rows[0]!.id
+      : null;
+
   return (
     <div ref={gridPaneRef} className="flex min-h-full min-w-0 flex-1 flex-col">
       <div
@@ -913,7 +987,8 @@ export function GridView({
         tabIndex={0}
         aria-label={doc.sheet.name}
         aria-rowcount={visibleRows.length + 1}
-        aria-colcount={orderedColumns.length + 1}
+        aria-colcount={orderedColumns.length + 2}
+        onFocus={handleGridFocus}
         onKeyDown={handleGridKeyDown}
         className="flex flex-col outline-none"
       >
@@ -934,6 +1009,7 @@ export function GridView({
           onToggleSelectAll={onToggleSelectAll}
           onStartResizeColumn={handleStartResizeColumn}
           onKeyboardResizeColumn={onResizeColumn}
+          onAutoFitColumn={handleAutoFitColumn}
           onReorderColumn={onReorderColumn}
           onInsertColumnLeft={onInsertColumnLeft}
           onInsertColumnRight={onInsertColumnRight}
@@ -943,6 +1019,7 @@ export function GridView({
           onEditSelectOptions={onEditSelectOptions}
           onHideColumn={onHideColumn}
           onDeleteColumn={onDeleteColumn}
+          onAddColumn={onAddColumn}
         />
 
         {visibleRows.length > 0 ? (
@@ -1011,10 +1088,16 @@ export function GridView({
                         activeColumnId={isRowActive ? activeCell.columnId : null}
                         editingColumnId={isRowEditing ? editingCell.columnId : null}
                         editingInitialInput={isRowEditing ? editingCell.initialInput : undefined}
+                        emptyPrimaryPlaceholder={
+                          visibleRow.rowId === blankSheetPlaceholderRowId
+                            ? 'Type a task name…'
+                            : undefined
+                        }
                         onSelectCell={handleSelectCell}
                         onStartEdit={handleStartEdit}
                         onCommitCell={handleCommitCell}
                         onCancelEdit={handleCancelEdit}
+                        onEditSelectOptions={handleEditSelectOptions}
                         onToggleSelectRow={handleToggleSelectRow}
                         onToggleCollapse={handleToggleCollapse}
                         onOpenRowMenu={handleOpenRowMenu}

@@ -18,10 +18,13 @@ export interface GridCellRenderProps<T extends Column = Column> {
   rowId: Id;
   displayNumber: number;
   predecessorText?: string;
+  placeholder?: string;
   isParent: boolean;
   isReadOnly: boolean;
   isEditing?: boolean;
   initialInput?: string;
   onCommit?: (nextValue: CellValue | undefined, options?: CellCommitOptions) => CellCommitResult;
   onCancel?: (options?: { restoreFocus?: boolean }) => void;
+  onStartEdit?: (rowId: Id, columnId: Id) => void;
+  onEditSelectOptions?: (columnId: Id) => void;
 }

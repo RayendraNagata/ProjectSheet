@@ -47,6 +47,8 @@ export interface FilterBuilderProps {
   filter: FilterDefinition;
   today: IsoDate;
   disabled?: boolean;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   onChangeFilter: (nextFilter: FilterDefinition) => void;
   onClearAll: () => void;
   onInvalidStateChange?: (hasInvalid: boolean) => void;
@@ -58,11 +60,14 @@ export function FilterBuilder({
   filter,
   today,
   disabled = false,
+  open: controlledOpen,
+  onOpenChange,
   onChangeFilter,
   onClearAll,
   onInvalidStateChange,
 }: FilterBuilderProps) {
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
   const [invalidKeys, setInvalidKeys] = useState<ReadonlySet<string>>(() => new Set());
   // Monotonic token suffix keeps Draft inputs cleanly reset when rows are deleted/re-indexed.
   const [rowVersion, setRowVersion] = useState(0);
@@ -154,7 +159,10 @@ export function FilterBuilder({
   };
 
   const handleOpenChange = (nextOpen: boolean) => {
-    setOpen(nextOpen);
+    if (controlledOpen === undefined) {
+      setInternalOpen(nextOpen);
+    }
+    onOpenChange?.(nextOpen);
     if (!nextOpen) {
       // Clear stale draft-invalid flags for inputs unmounted on close only if committed values are valid.
       setRowVersion((v) => v + 1);
@@ -179,7 +187,7 @@ export function FilterBuilder({
           className={cn(activeCount > 0 && 'border-primary/40 text-foreground')}
         >
           <Filter className="size-3.5" aria-hidden="true" />
-          <span className="hidden sm:inline">Filter</span>
+          <span className="hidden xl:inline">Filter</span>
           {activeCount > 0 ? (
             <span className="bg-primary text-primary-foreground rounded-full px-1.5 text-[10px] leading-4 font-semibold tabular-nums">
               {activeCount}
@@ -460,7 +468,7 @@ export function FilterBuilder({
             <div className="min-w-0 flex-1">
               {invalidKeys.size > 0 ? (
                 <p role="alert" className="text-destructive text-[11px]">
-                  Fix incomplete condition values before saving this view.
+                  Fix incomplete condition values before saving this filter.
                 </p>
               ) : null}
             </div>

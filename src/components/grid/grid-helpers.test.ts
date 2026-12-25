@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import type { EngineResult } from '@/engine';
 import type { FilterDefinition } from '@/lib/sheet/conditions';
 import type { Column, Dependency, Row, SheetBundle } from '@/lib/sheet/types';
 import {
+  AUTO_FIT_MAX_COLUMN_WIDTH,
   buildChildCountMap,
   buildPredecessorTextMap,
+  computeAutoFitColumnWidth,
   computeDragDropGeometry,
   formatIsoDateForDisplay,
   getGridContentWidth,
@@ -36,13 +39,18 @@ function makeColumn(
   };
 }
 
-function makeRow(id: string, parentId: string | null, position: string): Row {
+function makeRow(
+  id: string,
+  parentId: string | null,
+  position: string,
+  cells: Row['cells'] = {},
+): Row {
   return {
     id,
     sheetId: SHEET_ID,
     parentId,
     position,
-    cells: {},
+    cells,
     notes: '',
     links: [],
     collapsed: false,
@@ -90,13 +98,14 @@ describe('grid-helpers', () => {
   });
 
   describe('getGridContentWidth', () => {
-    it('sums gutter width and clamped column widths', () => {
+    it('sums gutter width, clamped column widths, and optional trailing width', () => {
       const cols: Column[] = [
         makeColumn('c1', 'Min', 'a0', { width: 10 }),
         makeColumn('c2', 'Normal', 'a1', { width: 240 }),
         makeColumn('c3', 'Max', 'a2', { width: 2000 }),
       ];
       expect(getGridContentWidth(cols, 112)).toBe(112 + 48 + 240 + 1200);
+      expect(getGridContentWidth(cols, 112, 40)).toBe(112 + 48 + 240 + 1200 + 40);
     });
   });
 
@@ -372,6 +381,179 @@ describe('grid-helpers', () => {
           overIndex: -1,
         }),
       ).toEqual({ gapIndex: 2, desiredDepth: 0 });
+    });
+  });
+
+  describe('computeAutoFitColumnWidth', () => {
+    function makeTypedColumn(overrides: Partial<Column> & { id: string; name: string }): Column {
+      return {
+        sheetId: 's1',
+        type: 'TEXT',
+        config: {},
+        position: 'a0',
+        width: 120,
+        hidden: false,
+        createdAt: 0,
+        updatedAt: 0,
+        ...overrides,
+      } as Column;
+    }
+
+    it('uses header width floor when rows are empty and clamps within [48, 520]', () => {
+      const shortCol = makeTypedColumn({ id: 'c1', name: 'A' });
+      expect(
+        computeAutoFitColumnWidth({
+          column: shortCol,
+          isPrimary: false,
+          visibleRows: [],
+          rowsById: new Map(),
+        }),
+      ).toBeGreaterThanOrEqual(48);
+
+      const longTextRow = makeRow('r1', null, 'a0', { c1: 'x'.repeat(200) });
+      expect(
+        computeAutoFitColumnWidth({
+          column: shortCol,
+          isPrimary: false,
+          visibleRows: [{ rowId: 'r1', depth: 0 }],
+          rowsById: new Map([['r1', longTextRow]]),
+        }),
+      ).toBe(AUTO_FIT_MAX_COLUMN_WIDTH);
+    });
+
+    it('accounts for primary depth indentation, column types, and predecessor text', () => {
+      const primary = makeTypedColumn({ id: 'c-name', name: 'Task' });
+      const nestedRow = makeRow('r1', null, 'a0', { 'c-name': 'Implement auth' });
+      const flatWidth = computeAutoFitColumnWidth({
+        column: primary,
+        isPrimary: true,
+        visibleRows: [{ rowId: 'r1', depth: 0 }],
+        rowsById: new Map([['r1', nestedRow]]),
+      });
+      const nestedWidth = computeAutoFitColumnWidth({
+        column: primary,
+        isPrimary: true,
+        visibleRows: [{ rowId: 'r1', depth: 3 }],
+        rowsById: new Map([['r1', nestedRow]]),
+      });
+      expect(nestedWidth).toBe(flatWidth + 60);
+
+      const checkboxCol = makeTypedColumn({ id: 'c-cb', name: 'Done', type: 'CHECKBOX', config: {} });
+      expect(
+        computeAutoFitColumnWidth({
+          column: checkboxCol,
+          isPrimary: false,
+          visibleRows: [{ rowId: 'r1', depth: 0 }],
+          rowsById: new Map([['r1', makeRow('r1', null, 'a0', { 'c-cb': true })]]),
+        }),
+      ).toBeGreaterThanOrEqual(48);
+
+      const progressCol = makeTypedColumn({ id: 'c-prog', name: '%', type: 'PROGRESS', config: {} });
+      expect(
+        computeAutoFitColumnWidth({
+          column: progressCol,
+          isPrimary: false,
+          visibleRows: [{ rowId: 'r1', depth: 0 }],
+          rowsById: new Map([['r1', makeRow('r1', null, 'a0', { 'c-prog': 50 })]]),
+        }),
+      ).toBe(112);
+
+      const statusCol = makeTypedColumn({
+        id: 'c-st',
+        name: 'Status',
+        type: 'SINGLE_SELECT',
+        config: { options: [{ id: 'o1', label: 'Awaiting Final Review', color: 'amber' }] },
+      });
+      expect(
+        computeAutoFitColumnWidth({
+          column: statusCol,
+          isPrimary: false,
+          visibleRows: [{ rowId: 'r1', depth: 0 }],
+          rowsById: new Map([['r1', makeRow('r1', null, 'a0', { 'c-st': 'o1' })]]),
+        }),
+      ).toBeGreaterThan(180);
+
+      const tagsCol = makeTypedColumn({
+        id: 'c-tags',
+        name: 'Tags',
+        type: 'MULTI_SELECT',
+        config: {
+          options: [
+            { id: 't1', label: 'Frontend', color: 'blue' },
+            { id: 't2', label: 'Accessibility', color: 'green' },
+          ],
+        },
+      });
+      expect(
+        computeAutoFitColumnWidth({
+          column: tagsCol,
+          isPrimary: false,
+          visibleRows: [{ rowId: 'r1', depth: 0 }],
+          rowsById: new Map([['r1', makeRow('r1', null, 'a0', { 'c-tags': ['t1', 't2'] })]]),
+        }),
+      ).toBeGreaterThan(200);
+
+      const predCol = makeTypedColumn({ id: 'c-pred', name: 'Pred', type: 'PREDECESSOR', config: {} });
+      expect(
+        computeAutoFitColumnWidth({
+          column: predCol,
+          isPrimary: false,
+          visibleRows: [{ rowId: 'r1', depth: 0 }],
+          rowsById: new Map([['r1', makeRow('r1', null, 'a0')]]),
+          predecessorTextByRowId: new Map([['r1', '12FS+5d, 14FS+10d']]),
+        }),
+      ).toBeGreaterThan(130);
+    });
+
+    it('uses EngineResult rolled-up values for parent rows on mapped schedule columns', () => {
+      const endCol = makeTypedColumn({ id: 'c-end', name: 'End', type: 'DATE', config: {} });
+      const parentRow = makeRow('p1', null, 'a0', {}); // raw cell empty
+      const result: EngineResult = {
+        rows: new Map([
+          [
+            'p1',
+            {
+              id: 'p1',
+              start: '2027-01-01',
+              end: '2027-12-28',
+              duration: 250,
+              percentComplete: 50,
+              statusOptionId: null,
+              isParent: true,
+              isMilestone: false,
+              depth: 0,
+              displayNumber: 1,
+              autoScheduled: false,
+            },
+          ],
+        ]),
+        order: ['p1'],
+        changedRowIds: [],
+        warnings: [],
+      };
+      const widthWithResult = computeAutoFitColumnWidth({
+        column: endCol,
+        isPrimary: false,
+        visibleRows: [{ rowId: 'p1', depth: 0 }],
+        rowsById: new Map([['p1', parentRow]]),
+        result,
+        viewConfig: {
+          startDateColId: null,
+          endDateColId: 'c-end',
+          durationColId: null,
+          percentCompleteColId: null,
+          statusColId: null,
+        },
+        locale: 'en-US',
+      });
+      const widthWithoutResult = computeAutoFitColumnWidth({
+        column: endCol,
+        isPrimary: false,
+        visibleRows: [{ rowId: 'p1', depth: 0 }],
+        rowsById: new Map([['p1', parentRow]]),
+        locale: 'en-US',
+      });
+      expect(widthWithResult).toBeGreaterThan(widthWithoutResult);
     });
   });
 });

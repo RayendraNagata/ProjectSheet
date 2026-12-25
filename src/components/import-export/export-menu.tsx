@@ -51,6 +51,55 @@ function parseFilenameFromContentDisposition(
   return fallbackFilename(sheetName, format);
 }
 
+export async function downloadSheetExport(
+  sheetId: Id,
+  sheetName: string,
+  format: ExportFormat,
+): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/sheets/${encodeURIComponent(sheetId)}/export?format=${format}`, {
+      method: 'GET',
+      cache: 'no-store',
+    });
+
+    if (!res.ok) {
+      let message = `Failed to export ${format.toUpperCase()}.`;
+      try {
+        const envelope = (await res.json()) as Partial<ErrorEnvelope>;
+        if (envelope.error?.message) {
+          message = envelope.error.message;
+        }
+      } catch {
+        // Keep generic error message when response body is not JSON.
+      }
+      toast.error(message);
+      return false;
+    }
+
+    const blob = await res.blob();
+    const filename = parseFilenameFromContentDisposition(
+      res.headers.get('content-disposition'),
+      sheetName,
+      format,
+    );
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    // Delay revocation so browsers do not cancel the download before reading the blob.
+    setTimeout(() => {
+      URL.revokeObjectURL(url);
+    }, 1000);
+    return true;
+  } catch {
+    toast.error('Failed to export sheet.');
+    return false;
+  }
+}
+
 export interface ExportMenuProps {
   sheetId: Id;
   sheetName: string;
@@ -74,44 +123,7 @@ export function ExportMenu({
     }
     setDownloadingFormat(format);
     try {
-      const res = await fetch(`/api/sheets/${encodeURIComponent(sheetId)}/export?format=${format}`, {
-        method: 'GET',
-        cache: 'no-store',
-      });
-
-      if (!res.ok) {
-        let message = `Failed to export ${format.toUpperCase()}.`;
-        try {
-          const envelope = (await res.json()) as Partial<ErrorEnvelope>;
-          if (envelope.error?.message) {
-            message = envelope.error.message;
-          }
-        } catch {
-          // Keep generic error message when response body is not JSON.
-        }
-        toast.error(message);
-        return;
-      }
-
-      const blob = await res.blob();
-      const filename = parseFilenameFromContentDisposition(
-        res.headers.get('content-disposition'),
-        sheetName,
-        format,
-      );
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      // Delay revocation so browsers do not cancel the download before reading the blob.
-      setTimeout(() => {
-        URL.revokeObjectURL(url);
-      }, 1000);
-    } catch {
-      toast.error('Failed to export sheet.');
+      await downloadSheetExport(sheetId, sheetName, format);
     } finally {
       setDownloadingFormat(null);
     }
@@ -131,7 +143,7 @@ export function ExportMenu({
           >
             <Button type="button" variant="outline" size="xs" disabled aria-label="Export sheet">
               <Download className="size-3.5" aria-hidden="true" />
-              <span className="hidden xl:inline">Export</span>
+              <span className="hidden 2xl:inline">Export</span>
             </Button>
           </span>
         </TooltipTrigger>
@@ -155,7 +167,7 @@ export function ExportMenu({
           ) : (
             <Download className="size-3.5" aria-hidden="true" />
           )}
-          <span className="hidden xl:inline">Export</span>
+          <span className="hidden 2xl:inline">Export</span>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-44">

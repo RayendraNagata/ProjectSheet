@@ -1044,4 +1044,163 @@ describe('sheet-store & sync-queue', () => {
       '1 conditional formatting rule(s) referencing deleted column(s) were removed.',
     );
   });
+
+  it('tracks hasSavedSinceInit and lastSaveError across save, rollback, conflict, sheet switch, reset, and same-version reload', async () => {
+    const { store } = createTestHarness();
+    const initial = makeBundle({ version: 3 });
+    store.getState().initSheet(initial);
+
+    // Pristine initial state
+    expect(store.getState().hasSavedSinceInit).toBe(false);
+    expect(store.getState().lastSaveError).toBeNull();
+
+    // After first successful save
+    const editOp: SheetOp = {
+      type: 'cell.set',
+      rowId: ROW_CHILD_1,
+      columnId: COL_PRIMARY,
+      value: 'Saved Name',
+    };
+    const okRes = buildServerSuccessResponse(initial, [editOp], 4);
+    fetchMock.mockResolvedValueOnce(jsonResponse(okRes.response, 200));
+    store.getState().dispatch({ ops: [editOp], id: 'cmd-save-ok' });
+    await flushMicrotasks();
+
+    expect(store.getState().saveState).toBe('idle');
+    expect(store.getState().hasSavedSinceInit).toBe(true);
+    expect(store.getState().lastSaveError).toBeNull();
+
+    // Network rollback sets error + lastSaveError while retaining hasSavedSinceInit
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(() => Promise.reject(new TypeError('Offline')));
+    store.getState().dispatch({
+      ops: [{ type: 'cell.set', rowId: ROW_CHILD_1, columnId: COL_PRIMARY, value: 'Fail Edit' }],
+      id: 'cmd-rollback',
+    });
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(1000);
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(2000);
+    await flushMicrotasks();
+    await vi.advanceTimersByTimeAsync(4000);
+    await flushMicrotasks();
+
+    expect(store.getState().saveState).toBe('error');
+    expect(store.getState().hasSavedSinceInit).toBe(true);
+    expect(store.getState().lastSaveError).toMatch(/could not reach the server/i);
+
+    // Same-version re-hydration (e.g. router.refresh() after rollback) MUST clear saveState and lastSaveError
+    const sameVersionReload = makeBundle({ version: 4, name: 'Demo Plan Reloaded' });
+    store.getState().initSheet(sameVersionReload);
+    expect(store.getState().saveState).toBe('idle');
+    expect(store.getState().lastSaveError).toBeNull();
+    expect(store.getState().confirmed?.sheet.name).toBe('Demo Plan Reloaded');
+    expect(store.getState().hasSavedSinceInit).toBe(true);
+
+    // Conflict refetch failure sets distinct lastSaveError; next dispatch clears it
+    fetchMock.mockReset();
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({ error: { code: 'VERSION_CONFLICT', message: 'Conflict' } }, 409),
+      )
+      .mockResolvedValueOnce(new Response('Bad Gateway', { status: 502 }));
+    store.getState().dispatch({
+      ops: [{ type: 'cell.set', rowId: ROW_CHILD_2, columnId: COL_PRIMARY, value: 'Conflict Fail' }],
+      id: 'cmd-conflict-err',
+    });
+    await flushMicrotasks();
+    expect(store.getState().saveState).toBe('error');
+    expect(store.getState().lastSaveError).toMatch(/updated elsewhere and could not be reloaded/i);
+
+    // Next dispatch clears lastSaveError immediately
+    fetchMock.mockReset();
+    const recoverDeferred = createDeferred<Response>();
+    fetchMock.mockReturnValueOnce(recoverDeferred.promise);
+    store.getState().dispatch({
+      ops: [{ type: 'cell.set', rowId: ROW_CHILD_2, columnId: COL_PRIMARY, value: 'Retry' }],
+      id: 'cmd-clear-err',
+    });
+    expect(store.getState().saveState).toBe('saving');
+    expect(store.getState().lastSaveError).toBeNull();
+
+    // Switching sheets resets hasSavedSinceInit and clears lastSaveError
+    store.getState().initSheet(makeBundle({ sheetId: OTHER_SHEET_ID, version: 1 }));
+    expect(store.getState().hasSavedSinceInit).toBe(false);
+    expect(store.getState().lastSaveError).toBeNull();
+
+    // Cyclic bundle error populates lastSaveError; reset() clears both fields
+    const now = 1_700_000_000_000;
+    store.getState().initSheet(
+      makeBundle({
+        sheetId: 'sheet-cyclic-err',
+        rows: [
+          {
+            id: 'r1',
+            sheetId: 'sheet-cyclic-err',
+            parentId: 'r2',
+            position: 'a0',
+            cells: { [COL_PRIMARY]: 'A' },
+            notes: '',
+            links: [],
+            collapsed: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: 'r2',
+            sheetId: 'sheet-cyclic-err',
+            parentId: 'r1',
+            position: 'a0',
+            cells: { [COL_PRIMARY]: 'B' },
+            notes: '',
+            links: [],
+            collapsed: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      }),
+    );
+    expect(store.getState().saveState).toBe('error');
+    expect(store.getState().lastSaveError).toBeTruthy();
+
+    store.getState().reset();
+    expect(store.getState().hasSavedSinceInit).toBe(false);
+    expect(store.getState().lastSaveError).toBeNull();
+  });
+
+  it('updateSheetName updates confirmed and doc names without disturbing pending ops or row identity', async () => {
+    const { store } = createTestHarness();
+    const initial = makeBundle({ name: 'Original Name' });
+    store.getState().initSheet(initial);
+
+    const rowBefore = store.getState().doc!.rows[0];
+    const inflight = createDeferred<Response>();
+    fetchMock.mockReturnValueOnce(inflight.promise);
+
+    store.getState().dispatch({
+      ops: [{ type: 'cell.set', rowId: ROW_CHILD_1, columnId: COL_PRIMARY, value: 'In Flight' }],
+      id: 'pending-rename-test',
+    });
+    const pendingBefore = store.getState().pending;
+
+    // Wrong sheetId is ignored.
+    store.getState().updateSheetName(OTHER_SHEET_ID, 'Wrong Sheet');
+    expect(store.getState().confirmed!.sheet.name).toBe('Original Name');
+    expect(store.getState().doc!.sheet.name).toBe('Original Name');
+
+    // Matching sheetId updates both confirmed and doc without touching pending or rows.
+    store.getState().updateSheetName(SHEET_ID, 'Renamed Plan');
+    expect(store.getState().confirmed!.sheet.name).toBe('Renamed Plan');
+    expect(store.getState().doc!.sheet.name).toBe('Renamed Plan');
+    expect(store.getState().pending).toBe(pendingBefore);
+    expect(store.getState().doc!.rows[0]).toBe(rowBefore);
+
+    // Identical name is a no-op keeping doc reference.
+    const docBeforeNoop = store.getState().doc;
+    store.getState().updateSheetName(SHEET_ID, 'Renamed Plan');
+    expect(store.getState().doc).toBe(docBeforeNoop);
+
+    store.getState().reset();
+  });
 });

@@ -20,11 +20,15 @@ import {
   getOrderedNonPrimaryColumns,
   getRemovedReferencedStatusOptionIds,
   hasPredecessorColumn,
+  instantiateSelectOptionPreset,
   MAX_COLUMN_WIDTH,
   MIN_COLUMN_WIDTH,
   nextSelectOptionColor,
+  parseQuickSelectOptions,
+  pickUniqueColumnName,
   previewColumnTypeChangeDetails,
   reorderSelectOptions,
+  SELECT_OPTION_PRESETS,
   validateColumnNameInput,
 } from './column-ops';
 import {
@@ -949,6 +953,124 @@ describe('column-ops', () => {
       if (!statusToText.ok) return;
       expect(statusToText.value.clearedMappingSlots).toEqual(['statusColId', 'kanbanGroupByColId']);
       expect(statusToText.value.disablesAutoStatusRollup).toBe(true);
+    });
+  });
+
+  describe('Batch 1 select presets, quick parser & insert config', () => {
+    it('pickUniqueColumnName disambiguates case-insensitively', () => {
+      const doc = makeDoc();
+      expect(pickUniqueColumnName('Start Date', doc.columns)).toBe('Start Date');
+      expect(pickUniqueColumnName('status', doc.columns)).toBe('status 2');
+
+      const withStatus2 = makeDoc([
+        ...doc.columns,
+        {
+          id: 'col-status-2',
+          sheetId: 'sheet-1',
+          name: 'Status 2',
+          type: 'TEXT',
+          config: {},
+          position: 'a9',
+          width: 120,
+          hidden: false,
+          createdAt: 0,
+          updatedAt: 0,
+        },
+      ]);
+      expect(pickUniqueColumnName('Status', withStatus2.columns)).toBe('Status 3');
+    });
+
+    it('instantiateSelectOptionPreset creates valid ColorToken options with deterministic IDs', () => {
+      let i = 0;
+      const opts = instantiateSelectOptionPreset('status', () => `s-${++i}`);
+      expect(opts).toEqual([
+        { id: 's-1', label: 'Not Started', color: 'gray' },
+        { id: 's-2', label: 'In Progress', color: 'blue' },
+        { id: 's-3', label: 'Blocked', color: 'red' },
+        { id: 's-4', label: 'Done', color: 'green' },
+      ]);
+      expect(SELECT_OPTION_PRESETS.priority.options.map((o) => o.label)).toEqual([
+        'Low',
+        'Medium',
+        'High',
+      ]);
+      for (const opt of opts) {
+        expect(COLOR_TOKENS).toContain(opt.color);
+      }
+    });
+
+    it('parseQuickSelectOptions trims, skips empties, dedupes case-insensitively, and cycles colors', () => {
+      let i = 0;
+      const existing = [{ id: 'e-1', label: 'Open', color: 'gray' as const }];
+      const parsed = parseQuickSelectOptions(' open , In Progress,\n,Review, in progress, Done ', existing, () => `q-${++i}`);
+      expect(parsed.map((o) => o.label)).toEqual(['In Progress', 'Review', 'Done']);
+      expect(parsed.map((o) => o.id)).toEqual(['q-1', 'q-2', 'q-3']);
+      expect(parsed.map((o) => o.color)).toEqual([
+        COLOR_TOKENS[1],
+        COLOR_TOKENS[2],
+        COLOR_TOKENS[3],
+      ]);
+    });
+
+    it('parseQuickSelectOptions clamps overly long labels to 100 chars', () => {
+      const long = 'x'.repeat(150);
+      const parsed = parseQuickSelectOptions(long, [], () => 'q-long');
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0]!.label).toHaveLength(100);
+    });
+
+    it('buildInsertColumnOps persists valid select config and rejects invalid option IDs/labels', () => {
+      const doc = makeDoc();
+      const okRes = buildInsertColumnOps(doc, {
+        name: 'Priority',
+        type: 'SINGLE_SELECT',
+        referenceColId: null,
+        placement: 'end',
+        config: {
+          options: [
+            { id: 'p-1', label: '  Low  ', color: 'gray' },
+            { id: 'p-2', label: 'High', color: 'red' },
+          ],
+        },
+        createColumnId: () => 'col-priority',
+      });
+      expect(okRes.ok).toBe(true);
+      if (!okRes.ok) return;
+      const insertOp = okRes.value.ops.find((op) => op.type === 'column.insert');
+      expect(insertOp).toBeDefined();
+      if (insertOp?.type === 'column.insert') {
+        expect(insertOp.column.config).toEqual({
+          options: [
+            { id: 'p-1', label: 'Low', color: 'gray' },
+            { id: 'p-2', label: 'High', color: 'red' },
+          ],
+        });
+      }
+
+      const applied = applyOps(doc, okRes.value.ops);
+      expect(applied.ok).toBe(true);
+
+      const dupExistingOptId = buildInsertColumnOps(doc, {
+        name: 'Bad Select',
+        type: 'MULTI_SELECT',
+        referenceColId: null,
+        placement: 'end',
+        config: {
+          options: [{ id: 'opt-todo', label: 'Conflict', color: 'gray' }],
+        },
+      });
+      expect(dupExistingOptId.ok).toBe(false);
+
+      const emptyLabel = buildInsertColumnOps(doc, {
+        name: 'Empty Opt',
+        type: 'SINGLE_SELECT',
+        referenceColId: null,
+        placement: 'end',
+        config: {
+          options: [{ id: 'new-1', label: '   ', color: 'blue' }],
+        },
+      });
+      expect(emptyLabel.ok).toBe(false);
     });
   });
 });

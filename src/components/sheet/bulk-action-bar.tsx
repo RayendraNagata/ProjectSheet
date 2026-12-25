@@ -19,6 +19,7 @@ import { compareByPosition } from '@/lib/fractional-index';
 import type { Column, Id, SheetBundle } from '@/lib/sheet/types';
 import { cn } from '@/lib/utils';
 import { getColorTokenClasses } from './color-tokens';
+import { formatModShortcut, useIsMacPlatform } from './keyboard-shortcuts';
 
 type SingleSelectColumn = Extract<Column, { type: 'SINGLE_SELECT' }>;
 
@@ -51,6 +52,7 @@ export function BulkActionBar({
   onBulkOutdent,
   onBulkDelete,
 }: BulkActionBarProps) {
+  const isMac = useIsMacPlatform();
   const singleSelectColumns = useMemo<SingleSelectColumn[]>(
     () =>
       doc.columns
@@ -160,7 +162,7 @@ export function BulkActionBar({
             {isHierarchyLocked
               ? (outdentLockTooltip ??
                 'Outdent is disabled while search, filter, or sort is active')
-              : 'Outdent selected rows (Ctrl+[)'}
+              : `Outdent selected rows (${formatModShortcut('[', isMac)})`}
           </TooltipContent>
         </Tooltip>
 
@@ -182,7 +184,7 @@ export function BulkActionBar({
             {isHierarchyLocked
               ? (indentLockTooltip ??
                 'Indent is disabled while search, filter, or sort is active')
-              : 'Indent selected rows (Ctrl+])'}
+              : `Indent selected rows (${formatModShortcut(']', isMac)})`}
           </TooltipContent>
         </Tooltip>
 

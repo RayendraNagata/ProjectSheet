@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { ComputedRow } from '@/engine';
+import type { ComputedRow, EngineResult } from '@/engine';
 import { COLOR_TOKENS, type ColorToken, type Column, type GanttZoom, type Row } from '@/lib/sheet/types';
+import type { VisibleRow } from '@/lib/sheet/visible-rows';
 import {
   DEFAULT_GANTT_COLOR_TOKEN,
   GANTT_ALERT_STROKE_CLASSES,
@@ -10,13 +11,16 @@ import {
 import { ROW_HEIGHT } from '../sheet/layout-constants';
 import {
   BAR_LABEL_GAP,
+  buildGanttBarAriaLabel,
   buildGanttBarTooltip,
   buildMilestoneDiamondPoints,
   buildStatusOptionColorMap,
   buildSummaryBracketPath,
   clampPercentComplete,
   computeRowBarGeometry,
+  countScheduledVisibleRows,
   getRowBarAnchor,
+  hasRowScheduleBar,
   LEAF_BAR_HEIGHT,
   MILESTONE_SIZE,
   MIN_BAR_LABEL_SPACE,
@@ -24,6 +28,7 @@ import {
   MIN_SUMMARY_WIDTH,
   resolveBarColorToken,
   resolveBarLabel,
+  resolveGanttBarKeyAction,
   SUMMARY_BAR_HEIGHT,
   truncateBarLabel,
 } from './gantt-bar-geometry';
@@ -391,5 +396,119 @@ describe('gantt/gantt-bar-geometry', () => {
         totalFloatDays: null,
       }),
     ).toContain('Contains critical path');
+  });
+
+  it('detects scheduled visible rows across leaves, milestones, parents, invalid dates, and preview overrides', () => {
+    const datedLeaf = makeComputed({ id: 'leaf-dated', start: '2027-01-04', end: '2027-01-06', duration: 3 });
+    const undatedLeaf = makeComputed({ id: 'leaf-empty', start: null, end: null, duration: null });
+    const partialLeaf = makeComputed({ id: 'leaf-partial', start: '2027-01-04', end: null, duration: null });
+    const invertedLeaf = makeComputed({ id: 'leaf-inverted', start: '2027-01-10', end: '2027-01-04', duration: 2 });
+    const milestoneStartOnly = makeComputed({
+      id: 'ms-start',
+      start: '2027-01-08',
+      end: null,
+      duration: 0,
+      isMilestone: true,
+    });
+    const parentValid = makeComputed({
+      id: 'parent-valid',
+      start: '2027-01-04',
+      end: '2027-01-08',
+      duration: 5,
+      isParent: true,
+    });
+    const parentZeroPartial = makeComputed({
+      id: 'parent-partial',
+      start: '2027-01-04',
+      end: null,
+      duration: 0,
+      isParent: true,
+    });
+
+    expect(hasRowScheduleBar(undefined)).toBe(false);
+    expect(hasRowScheduleBar(datedLeaf)).toBe(true);
+    expect(hasRowScheduleBar(undatedLeaf)).toBe(false);
+    expect(hasRowScheduleBar(partialLeaf)).toBe(false);
+    expect(hasRowScheduleBar(invertedLeaf)).toBe(false);
+    expect(hasRowScheduleBar(milestoneStartOnly)).toBe(true);
+    expect(hasRowScheduleBar(parentValid)).toBe(true);
+    expect(hasRowScheduleBar(parentZeroPartial)).toBe(false);
+    // Preview overrides count for leaves but are ignored for parents.
+    expect(
+      hasRowScheduleBar(undatedLeaf, { start: '2027-01-04', end: '2027-01-05', duration: 2 }),
+    ).toBe(true);
+    expect(
+      hasRowScheduleBar(parentZeroPartial, { start: '2027-01-04', end: '2027-01-05', duration: 2 }),
+    ).toBe(false);
+
+    const visibleRows: VisibleRow[] = [
+      { rowId: 'leaf-empty', depth: 0, isParent: false, isContext: false, displayNumber: 1 },
+      { rowId: 'leaf-partial', depth: 0, isParent: false, isContext: false, displayNumber: 2 },
+      { rowId: 'leaf-inverted', depth: 0, isParent: false, isContext: false, displayNumber: 3 },
+      { rowId: 'parent-partial', depth: 0, isParent: true, isContext: false, displayNumber: 4 },
+    ];
+    const result: EngineResult = {
+      rows: new Map([
+        ['leaf-empty', undatedLeaf],
+        ['leaf-partial', partialLeaf],
+        ['leaf-inverted', invertedLeaf],
+        ['parent-partial', parentZeroPartial],
+        ['leaf-dated', datedLeaf],
+        ['ms-start', milestoneStartOnly],
+        ['parent-valid', parentValid],
+      ]),
+      order: [],
+      changedRowIds: [],
+      warnings: [],
+    };
+
+    expect(countScheduledVisibleRows([], result)).toBe(0);
+    expect(countScheduledVisibleRows(visibleRows, null)).toBe(0);
+    expect(countScheduledVisibleRows(visibleRows, result)).toBe(0);
+    expect(
+      countScheduledVisibleRows(
+        visibleRows,
+        result,
+        new Map([['leaf-empty', { start: '2027-01-04', end: '2027-01-05', duration: 2 }]]),
+      ),
+    ).toBe(1);
+
+    // Off-viewport dated rows still count across all visibleRows.
+    const withOffscreenDated: VisibleRow[] = [
+      ...visibleRows,
+      { rowId: 'leaf-dated', depth: 0, isParent: false, isContext: false, displayNumber: 5 },
+      { rowId: 'ms-start', depth: 0, isParent: false, isContext: false, displayNumber: 6 },
+      { rowId: 'parent-valid', depth: 0, isParent: true, isContext: false, displayNumber: 7 },
+    ];
+    expect(countScheduledVisibleRows(withOffscreenDated, result)).toBe(3);
+  });
+
+  it('builds single-line aria labels and resolves keyboard actions for Gantt bars', () => {
+    const range = computeTimelineRange(['2027-01-01', '2027-02-01'], '2027-01-10', 'DAY');
+    const geom = computeRowBarGeometry(
+      makeComputed({ start: '2027-01-04', end: '2027-01-06', duration: 3 }),
+      0,
+      range,
+    )!;
+    expect(
+      buildGanttBarAriaLabel({
+        name: 'Build API',
+        displayNumber: 4,
+        geometry: geom,
+        hasPercentMapping: true,
+        percentComplete: 60,
+        alert: 'OVERDUE',
+      }),
+    ).toBe('Build API, 2027-01-04 → 2027-01-06 (3d), 60% complete, Overdue');
+
+    const base = { ctrlKey: false, metaKey: false, altKey: false };
+    expect(resolveGanttBarKeyAction({ ...base, key: 'Enter' })).toBe('open_details');
+    expect(resolveGanttBarKeyAction({ ...base, key: ' ' })).toBe('select');
+    expect(resolveGanttBarKeyAction({ ...base, key: 'Escape' })).toBe('blur');
+    expect(resolveGanttBarKeyAction({ ...base, key: 'ArrowDown' })).toBeNull();
+    expect(resolveGanttBarKeyAction({ ...base, key: 'Enter', ctrlKey: true })).toBeNull();
+    expect(resolveGanttBarKeyAction({ ...base, key: ' ', metaKey: true })).toBeNull();
+    expect(resolveGanttBarKeyAction({ ...base, key: 'Enter', altKey: true })).toBeNull();
+    expect(resolveGanttBarKeyAction({ ...base, key: 'Enter', isComposing: true })).toBeNull();
   });
 });

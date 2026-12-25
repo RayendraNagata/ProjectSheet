@@ -111,6 +111,38 @@ export function formatDependencyTooltip(
   return `Row ${predDisplayNumber} → Row ${succDisplayNumber} (${formatFsLag(dep.lagDays)}) — Click to select, Delete to remove`;
 }
 
+export function formatDependencyAriaLabel(
+  dep: Pick<Dependency, 'lagDays'>,
+  predDisplayNumber: number,
+  succDisplayNumber: number,
+): string {
+  return `Dependency from Row ${predDisplayNumber} to Row ${succDisplayNumber} (${formatFsLag(dep.lagDays)}). Press Enter to select, Delete to remove.`;
+}
+
+export type GanttDependencyKeyAction = 'select' | 'delete' | 'deselect' | null;
+
+export function resolveGanttDependencyKeyAction(event: {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  isComposing?: boolean;
+}): GanttDependencyKeyAction {
+  if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) {
+    return null;
+  }
+  if (event.key === 'Enter' || event.key === ' ') {
+    return 'select';
+  }
+  if (event.key === 'Delete' || event.key === 'Backspace') {
+    return 'delete';
+  }
+  if (event.key === 'Escape') {
+    return 'deselect';
+  }
+  return null;
+}
+
 export function buildOrthogonalRoundedPath(
   points: readonly Point[],
   radius = ARROW_CORNER_RADIUS,

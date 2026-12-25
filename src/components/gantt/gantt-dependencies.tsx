@@ -14,13 +14,20 @@ import {
 import type { Id } from '@/lib/sheet/types';
 import { cn } from '@/lib/utils';
 import { GANTT_DEPENDENCY_CLASSES } from '../sheet/color-tokens';
-import { formatFsLag, type GanttDependencyArrow } from './gantt-dependency-geometry';
+import {
+  formatDependencyAriaLabel,
+  formatFsLag,
+  resolveGanttDependencyKeyAction,
+  type GanttDependencyArrow,
+} from './gantt-dependency-geometry';
 import type { ActiveGanttConnect } from './use-gantt-drag';
 
 export interface GanttDependenciesProps {
   arrows: readonly GanttDependencyArrow[];
   selectedDependencyId: Id | null;
   onSelectDependency?: (dependencyId: Id) => void;
+  onDeleteDependency?: (dependencyId: Id) => void;
+  onClearSelection?: () => void;
   onOpenDependencyMenu?: (
     dependencyId: Id,
     label: string,
@@ -81,11 +88,14 @@ function GanttDependenciesComponent({
   arrows,
   selectedDependencyId,
   onSelectDependency,
+  onDeleteDependency,
+  onClearSelection,
   onOpenDependencyMenu,
 }: GanttDependenciesProps) {
   // React 19 useId() may include colons that break SVG url(#...) references.
   const markerPrefix = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [hoveredDependencyId, setHoveredDependencyId] = useState<Id | null>(null);
+  const [focusedDependencyId, setFocusedDependencyId] = useState<Id | null>(null);
 
   const markerIds: Record<ArrowVariant, string> = {
     default: `${markerPrefix}-arr-default`,
@@ -94,19 +104,19 @@ function GanttDependenciesComponent({
     critical: `${markerPrefix}-arr-critical`,
   };
 
-  // Paint order: normal -> critical -> hovered -> selected.
+  // Paint order: normal -> critical -> hovered/focused -> selected.
   const sortedArrows =
     arrows.length <= 1
       ? arrows
       : [...arrows].sort((a, b) => {
           const rankA = getArrowPaintRank(
             a.id === selectedDependencyId,
-            a.id === hoveredDependencyId,
+            a.id === hoveredDependencyId || a.id === focusedDependencyId,
             a.isCritical,
           );
           const rankB = getArrowPaintRank(
             b.id === selectedDependencyId,
-            b.id === hoveredDependencyId,
+            b.id === hoveredDependencyId || b.id === focusedDependencyId,
             b.isCritical,
           );
           return rankA - rankB;
@@ -136,9 +146,14 @@ function GanttDependenciesComponent({
 
       {sortedArrows.map((arrow) => {
         const isSelected = arrow.id === selectedDependencyId;
-        const isHovered = arrow.id === hoveredDependencyId;
+        const isHovered = arrow.id === hoveredDependencyId || arrow.id === focusedDependencyId;
         const variant = getArrowVariant(isSelected, isHovered, arrow.isCritical);
         const menuLabel = `Row ${arrow.predDisplayNumber} → Row ${arrow.succDisplayNumber} (${formatFsLag(arrow.dependency.lagDays)})`;
+        const ariaLabel = formatDependencyAriaLabel(
+          arrow.dependency,
+          arrow.predDisplayNumber,
+          arrow.succDisplayNumber,
+        );
 
         return (
           <g key={arrow.id} data-gantt-dependency={arrow.id}>
@@ -148,11 +163,35 @@ function GanttDependenciesComponent({
               fill="none"
               stroke="transparent"
               strokeWidth={12}
+              tabIndex={0}
+              role="button"
+              aria-pressed={isSelected}
+              aria-label={ariaLabel}
               data-gantt-dependency-id={arrow.id}
-              className="pointer-events-auto cursor-pointer"
+              className="focus-visible:outline-ring pointer-events-auto cursor-pointer outline-none focus-visible:outline-2"
               onClick={(event) => {
                 event.stopPropagation();
                 onSelectDependency?.(arrow.id);
+              }}
+              onFocus={() => setFocusedDependencyId(arrow.id)}
+              onBlur={() =>
+                setFocusedDependencyId((prev) => (prev === arrow.id ? null : prev))
+              }
+              onKeyDown={(event) => {
+                const action = resolveGanttDependencyKeyAction(event);
+                if (!action) {
+                  return;
+                }
+                event.preventDefault();
+                event.stopPropagation();
+                if (action === 'select') {
+                  onSelectDependency?.(arrow.id);
+                } else if (action === 'delete') {
+                  onDeleteDependency?.(arrow.id);
+                } else if (action === 'deselect') {
+                  onClearSelection?.();
+                  event.currentTarget.blur();
+                }
               }}
               onContextMenu={(event) => {
                 event.preventDefault();

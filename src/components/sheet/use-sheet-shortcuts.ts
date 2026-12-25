@@ -34,6 +34,7 @@ export interface ModalDialogRootLike {
 
 export interface UseSheetShortcutsOptions {
   onFocusSearch?: () => void;
+  onOpenShortcuts?: () => void;
   containerRef?: RefObject<HTMLElement | null>;
   searchInputRef?: RefObject<HTMLInputElement | null>;
 }
@@ -118,8 +119,19 @@ export function isSearchShortcut(event: UndoShortcutEventLike): boolean {
   return event.key.toLowerCase() === 'f';
 }
 
+export function isShortcutsHelpShortcut(event: UndoShortcutEventLike): boolean {
+  if (event.defaultPrevented || event.isComposing) {
+    return false;
+  }
+  if (event.ctrlKey || event.metaKey || event.altKey) {
+    return false;
+  }
+  return event.key === '?';
+}
+
 export function useSheetShortcuts(sheetId: Id, options?: UseSheetShortcutsOptions): void {
   const onFocusSearch = options?.onFocusSearch;
+  const onOpenShortcuts = options?.onOpenShortcuts;
   const containerRef = options?.containerRef;
   const searchInputRef = options?.searchInputRef;
 
@@ -129,6 +141,27 @@ export function useSheetShortcuts(sheetId: Id, options?: UseSheetShortcutsOption
     }
 
     const handleKeyDown = (event: KeyboardEvent): void => {
+      if (isShortcutsHelpShortcut(event)) {
+        if (!onOpenShortcuts) {
+          return;
+        }
+        if (isEditableTarget(event.target)) {
+          return;
+        }
+        if (useUiStore.getState().editingCell !== null) {
+          return;
+        }
+        if (hasOpenModalDialog(typeof document !== 'undefined' ? document : null)) {
+          return;
+        }
+        if (useSheetStore.getState().confirmed?.sheet.id !== sheetId) {
+          return;
+        }
+        event.preventDefault();
+        onOpenShortcuts();
+        return;
+      }
+
       if (isSearchShortcut(event)) {
         if (!onFocusSearch) {
           return;
@@ -192,5 +225,5 @@ export function useSheetShortcuts(sheetId: Id, options?: UseSheetShortcutsOption
     return () => {
       window.removeEventListener('keydown', handleKeyDown);
     };
-  }, [sheetId, onFocusSearch, containerRef, searchInputRef]);
+  }, [sheetId, onFocusSearch, onOpenShortcuts, containerRef, searchInputRef]);
 }

@@ -41,6 +41,7 @@ export interface KanbanViewProps {
   onMoveCard: (rowId: Id, targetOptionId: Id | null) => void;
   onOpenRowDetails: (rowId: Id) => void;
   onAddRow?: () => void;
+  onAddCard?: (optionId: Id | null) => void;
   onShowParentRows?: () => void;
   onClearFilters?: () => void;
 }
@@ -53,6 +54,7 @@ export function KanbanView({
   onMoveCard,
   onOpenRowDetails,
   onAddRow,
+  onAddCard,
   onShowParentRows,
   onClearFilters,
 }: KanbanViewProps) {
@@ -272,6 +274,7 @@ export function KanbanView({
                 shouldSuppressClick={shouldSuppressClick}
                 onOpenRowDetails={onOpenRowDetails}
                 onMoveCard={onMoveCard}
+                onAddCard={onAddCard}
               />
             );
           })}

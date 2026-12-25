@@ -1,11 +1,23 @@
-import { formatPredecessorText, isValidIsoDate, type PredecessorSpec } from '@/engine';
+import { formatPredecessorText, isValidIsoDate, type EngineResult, type PredecessorSpec } from '@/engine';
 import { compareByPosition } from '@/lib/fractional-index';
+import { formatCellValue } from '@/lib/sheet/cell-values';
 import type { FilterDefinition } from '@/lib/sheet/conditions';
-import type { Column, Dependency, Id, IsoDate, Row, SheetBundle } from '@/lib/sheet/types';
+import type {
+  CellValue,
+  Column,
+  Dependency,
+  Id,
+  IsoDate,
+  Row,
+  SheetBundle,
+  ViewConfig,
+} from '@/lib/sheet/types';
 import { isFilterActive, isSortActive } from '@/lib/sheet/visible-rows';
+import { INDENT_PX } from '../sheet/layout-constants';
 
 const MIN_COLUMN_WIDTH = 48;
 const MAX_COLUMN_WIDTH = 1200;
+export const AUTO_FIT_MAX_COLUMN_WIDTH = 520;
 
 const dateFormatterCache = new Map<string, Intl.DateTimeFormat>();
 
@@ -50,8 +62,12 @@ export function getOrderedVisibleColumns(
   return primary ? [primary, ...rest] : rest;
 }
 
-export function getGridContentWidth(columns: readonly Column[], gutterWidth: number): number {
-  let width = gutterWidth;
+export function getGridContentWidth(
+  columns: readonly Column[],
+  gutterWidth: number,
+  trailingWidth = 0,
+): number {
+  let width = gutterWidth + trailingWidth;
   for (const col of columns) {
     width += Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, col.width));
   }
@@ -174,4 +190,164 @@ export function computeDragDropGeometry(input: DragDropGeometryInput): DragDropG
 
   const gapIndex = Math.max(0, Math.min(visibleRowCount, rawGapIndex));
   return { gapIndex, desiredDepth };
+}
+
+export interface ComputeAutoFitColumnWidthParams {
+  column: Column;
+  isPrimary: boolean;
+  visibleRows: readonly { rowId: Id; depth: number }[];
+  rowsById: ReadonlyMap<Id, Row>;
+  result?: EngineResult | null;
+  viewConfig?: Pick<
+    ViewConfig,
+    | 'startDateColId'
+    | 'endDateColId'
+    | 'durationColId'
+    | 'percentCompleteColId'
+    | 'statusColId'
+  >;
+  predecessorTextByRowId?: ReadonlyMap<Id, string>;
+  locale?: string;
+}
+
+function resolveEffectiveCellValue(
+  row: Row,
+  column: Column,
+  result: EngineResult | null | undefined,
+  viewConfig: ComputeAutoFitColumnWidthParams['viewConfig'],
+): CellValue | undefined {
+  const raw = row.cells[column.id];
+  if (!result || !viewConfig) {
+    return raw;
+  }
+  const computed = result.rows.get(row.id);
+  if (!computed) {
+    return raw;
+  }
+
+  let computedValue: CellValue | null | undefined;
+  if (column.id === viewConfig.startDateColId) {
+    computedValue = computed.start;
+  } else if (column.id === viewConfig.endDateColId) {
+    computedValue = computed.end;
+  } else if (column.id === viewConfig.durationColId) {
+    computedValue = computed.duration;
+  } else if (column.id === viewConfig.percentCompleteColId) {
+    computedValue = computed.percentComplete;
+  } else if (column.id === viewConfig.statusColId) {
+    computedValue = computed.statusOptionId;
+  } else {
+    return raw;
+  }
+
+  if (computedValue !== undefined && computedValue !== null) {
+    return computedValue;
+  }
+  return raw;
+}
+
+export function computeAutoFitColumnWidth(params: ComputeAutoFitColumnWidthParams): number {
+  const {
+    column,
+    isPrimary,
+    visibleRows,
+    rowsById,
+    result,
+    viewConfig,
+    predecessorTextByRowId,
+    locale,
+  } = params;
+
+  const headerFloor = Math.ceil(column.name.length * 7.5) + (isPrimary ? 64 : 56);
+  let maxWidth = headerFloor;
+
+  const singleOptionLabels =
+    column.type === 'SINGLE_SELECT'
+      ? new Map(column.config.options.map((opt) => [opt.id, opt.label]))
+      : null;
+  const multiOptionLabels =
+    column.type === 'MULTI_SELECT'
+      ? new Map(column.config.options.map((opt) => [opt.id, opt.label]))
+      : null;
+
+  for (const visibleRow of visibleRows) {
+    const row = rowsById.get(visibleRow.rowId);
+    if (!row) {
+      continue;
+    }
+
+    const value = resolveEffectiveCellValue(row, column, result, viewConfig);
+    let contentWidth = 0;
+
+    switch (column.type) {
+      case 'CHECKBOX':
+        contentWidth = 40;
+        break;
+      case 'PROGRESS':
+        contentWidth = 112;
+        break;
+      case 'DATE':
+        if (typeof value === 'string' && value.length > 0) {
+          const display = formatIsoDateForDisplay(value, locale);
+          if (display.length > 0) {
+            contentWidth = Math.ceil(display.length * 7.8) + 24;
+          }
+        }
+        break;
+      case 'SINGLE_SELECT':
+        if (typeof value === 'string' && singleOptionLabels) {
+          const label = singleOptionLabels.get(value);
+          if (label) {
+            contentWidth = Math.ceil(label.length * 7.6) + 40;
+          }
+        }
+        break;
+      case 'MULTI_SELECT':
+        if (Array.isArray(value) && value.length > 0 && multiOptionLabels) {
+          let pillsWidth = 0;
+          let count = 0;
+          for (const optId of value) {
+            const label = multiOptionLabels.get(optId);
+            if (!label) continue;
+            pillsWidth += Math.ceil(label.length * 7.4) + 26;
+            count += 1;
+          }
+          if (count > 0) {
+            contentWidth = pillsWidth + (count - 1) * 4 + 20;
+          }
+        }
+        break;
+      case 'PREDECESSOR': {
+        const text = predecessorTextByRowId?.get(visibleRow.rowId) ?? '';
+        if (text.length > 0) {
+          contentWidth = Math.ceil(text.length * 7.8) + 24;
+        }
+        break;
+      }
+      case 'TEXT':
+      case 'URL':
+      case 'NUMBER':
+      case 'DURATION': {
+        const text = formatCellValue(value, column);
+        if (text.length > 0) {
+          contentWidth = Math.ceil(text.length * 7.8) + 24;
+        }
+        break;
+      }
+      default: {
+        const _exhaustive: never = column;
+        return _exhaustive;
+      }
+    }
+
+    if (isPrimary && contentWidth > 0) {
+      contentWidth += visibleRow.depth * INDENT_PX + 48;
+    }
+
+    if (contentWidth > maxWidth) {
+      maxWidth = contentWidth;
+    }
+  }
+
+  return Math.min(AUTO_FIT_MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, maxWidth));
 }

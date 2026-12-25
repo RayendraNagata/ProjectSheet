@@ -3,6 +3,7 @@ export const HEADER_HEIGHT = 40;
 export const INDENT_PX = 20;
 export const OVERSCAN = 12;
 export const GUTTER_WIDTH = 124;
+export const ADD_COLUMN_WIDTH = 40;
 export const H_SCROLLBAR_HEIGHT = 14;
 export const SPLITTER_WIDTH = 6;
 export const MIN_GRID_PANE_WIDTH = 260;
