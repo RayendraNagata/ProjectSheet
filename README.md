@@ -8,13 +8,23 @@ Licensed under the [MIT License](./LICENSE).
 
 ## Preview
 
-Screenshots are intentionally omitted until captured from a live build. Place future captures under `docs/screenshots/` and replace the slots below:
+### Grid + Synchronized Gantt
 
-| View                      | Planned Capture Path              | What It Shows                                                                                                         |
-| ------------------------- | --------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Grid + Synchronized Gantt | `docs/screenshots/grid-gantt.png` | Split view with hierarchical sections, rolled-up parent brackets, milestones, FS dependency arrows, and critical path |
-| Kanban Board              | `docs/screenshots/kanban.png`     | Status-grouped lanes with parent breadcrumb badges, due-date alerts, progress bars, and keyboard "Move to…" menu      |
-| Row Detail Drawer         | `docs/screenshots/row-drawer.png` | Slide-over editor with dynamic fields, structured predecessors, safe Markdown notes, and reference links              |
+Split view with hierarchical sections, rolled-up parent brackets, milestones, Finish-to-Start (FS) dependency arrows, Today line, and conditional formatting.
+
+![Grid and Synchronized Gantt view](./docs/screenshots/grid-gantt.png)
+
+### Grid View
+
+Spreadsheet-first task tracker with dynamic column types, status and priority pills, multi-select tags, and visual overdue / due-soon / complete alerts.
+
+![Grid view](./docs/screenshots/grid.png)
+
+### Kanban Board
+
+Status-grouped lanes with due-date alerts, tag badges, progress bars, and a hide-parent-rows toggle.
+
+![Kanban board view](./docs/screenshots/kanban.png)
 
 ---
 

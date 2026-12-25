@@ -31,7 +31,8 @@ jobs:
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci
+        # better-sqlite3@13.2.0 bundles prebuilds; skip implicit node-gyp rebuild on windows-latest
+        run: npm ci --ignore-scripts
 
       - name: Typecheck, lint, and test
         run: npm run check
